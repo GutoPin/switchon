@@ -1,5 +1,10 @@
+import contextlib
+import os
+import shlex
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -20,7 +25,13 @@ def home(tmp_path, monkeypatch):
     (home / "dev").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-    return home
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    yield home
+    # Nothing turned on by a test may outlive it.
+    for output in Path("/proc").glob("[0-9]*/fd/1"):
+        with contextlib.suppress(OSError):
+            if os.readlink(output).startswith(str(home)):
+                os.killpg(os.getpgid(int(output.parts[2])), signal.SIGKILL)
 
 
 @pytest.fixture
@@ -58,3 +69,16 @@ def serve():
     yield serve
     for process in processes:
         process.communicate()
+
+
+def python(code: str) -> str:
+    """A shell command that runs this code."""
+    return shlex.join([sys.executable, "-c", code])
+
+
+def wait_until(condition, seconds: float = 10):
+    deadline = time.monotonic() + seconds
+    while not (result := condition()):
+        assert time.monotonic() < deadline, "it never happened"
+        time.sleep(0.02)
+    return result

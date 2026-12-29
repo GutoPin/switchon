@@ -1,7 +1,5 @@
 import os
-import re
 import signal
-import subprocess
 import sys
 from pathlib import Path
 from typing import NoReturn
@@ -49,7 +47,7 @@ def _run(name: str) -> None:
         folder, command = _choose(name)
     except config.ConfigError as error:
         sys.exit(f"switchon: {error}")
-    if missing := missing_program(command, folder):
+    if missing := running.missing_program(command, folder):
         sys.exit(f"switchon: {missing} is not installed")
     os.chdir(folder)
     _become("bash", "-c", command)
@@ -90,22 +88,3 @@ def _choose(name: str) -> tuple[Path, str]:
     ask = next((p for p in projects if only and p.path == only.path), None)
     # Leaving the list without choosing is not an error.
     return SwitchOn(projects, name, ask).run() or sys.exit()
-
-
-def missing_program(command: str, folder: Path) -> str | None:
-    """The program a command starts with, if it is not installed.
-
-    Commands that start with anything fancier are left for bash to judge.
-    """
-    match = re.match(
-        r"(?:(cd (?:'[^']*'|[\w./-]+)) && )?([\w./+-]+)(?=\s|$)", command.strip()
-    )
-    if not match:
-        return None
-    enter, program = match.groups()
-    # bash's own "type" also knows builtins such as "source".
-    check = f'{enter or ":"} || exit 0; type -- "$0"'
-    found = subprocess.run(
-        ["bash", "-c", check, program], cwd=folder, capture_output=True, check=False
-    )
-    return program if found.returncode else None

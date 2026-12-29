@@ -5,6 +5,7 @@ import re
 import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
+from subprocess import Popen
 
 LOCKFILES = {
     "pnpm-lock.yaml": "pnpm",
@@ -22,16 +23,23 @@ COMPOSE_FILES = (
 SKIPPED_FOLDERS = {"node_modules", "dist", "build", "target", "vendor", "venv"}
 
 
-@dataclass
+@dataclass(eq=False)
 class Project:
     path: Path
     options: list[str]
     command: str | None
     ports: list[int] = field(default_factory=list)
+    # Only for projects turned on from the list:
+    groups: set[int] = field(default_factory=set)
+    child: Popen | None = None
 
     @property
     def name(self) -> str:
         return self.path.name
+
+    @property
+    def on(self) -> bool:
+        return bool(self.ports or self.groups)
 
 
 def find_projects(

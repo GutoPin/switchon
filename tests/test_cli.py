@@ -12,7 +12,6 @@ import time
 import pytest
 
 from switchon import config
-from switchon.cli import missing_program
 
 DEV = '{"scripts": {"dev": "vite"}}'
 
@@ -236,22 +235,3 @@ def test_escape_runs_nothing(terminal, make):
     screen.press("\x1b")
     screen.wait_for("\x1b[?1049l")
     assert termios.tcgetattr(screen.fd) == screen.before
-
-
-@pytest.mark.parametrize(
-    ("command", "missing"),
-    [
-        ("nope-cli run dev", "nope-cli"),
-        ("cd 'my app' && nope-cli run", "nope-cli"),
-        ("cd web && ls", None),
-        ("bin/serve --port 1", None),
-        ("bin/nope", "bin/nope"),
-        ("source env.sh && nope-cli", None),
-        ("PORT=1 nope-cli", None),
-        ("(cd web && ls) & ls", None),
-    ],
-)
-def test_missing_program(make, command, missing):
-    folder = make("shop", {"bin/serve": "", "web/x": "", "my app/x": ""})
-    (folder / "bin/serve").chmod(0o755)
-    assert missing_program(command, folder) == missing
