@@ -38,6 +38,8 @@ class Tail:
     def read(self) -> str:
         try:
             with self.log.open("rb") as file:
+                if os.fstat(file.fileno()).st_size < self.offset:
+                    self.offset = 0  # turned on again from another list
                 file.seek(self.offset)
                 data = file.read(LIMIT)
         except FileNotFoundError:
@@ -51,6 +53,18 @@ class Tail:
         end = self.pending.rfind("\n") + 1 if data else len(self.pending)
         text, self.pending = self.pending[:end], self.pending[end:]
         return clean(text)
+
+
+def last_lines(log: Path, count: int) -> list[str]:
+    """The end of a log, without its blank lines."""
+    try:
+        with log.open("rb") as file:
+            file.seek(max(0, log.stat().st_size - 8192))
+            text = file.read().decode(errors="replace")
+    except FileNotFoundError:
+        return []
+    lines = [line.rstrip() for line in clean(text).splitlines()]
+    return [line for line in lines if line][-count:]
 
 
 def clean(text: str) -> str:

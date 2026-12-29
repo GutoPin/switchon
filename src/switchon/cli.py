@@ -4,29 +4,37 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
-from switchon import config, running
+from switchon import config, logs, running
 from switchon.detect import find_projects
 
 HELP = """\
 usage:
   switchon           open the list of projects
-  switchon <name>    run a project; part of its name is enough
+  switchon <name>    run a project in this terminal; part of its name is enough
   switchon update    install the latest version
   switchon help      show this help
 
 in the list, type to filter:
-  enter   run the project
-  tab     change its command
-  esc     quit
+  enter    turn the project on, or see its log if it is on
+  ctrl+l   see its log
+  ctrl+x   stop it; again to force it
+  ctrl+r   restart it
+  ctrl+o   open it in the browser
+  ctrl+t   leave the list and run it in this terminal
+  tab      change its command
+  esc      quit; what you turned on stays on
 
 Project folders and saved commands are in {config}
+Logs are in {logs}
 """
 
 
 def main() -> None:
     match sys.argv[1:]:
         case ["help" | "-h" | "--help"]:
-            print(HELP.format(config=config.tilde(config.path())), end="")
+            paths = {"config": config.path(), "logs": logs.path(Path()).parent}
+            shown = {name: config.tilde(path) for name, path in paths.items()}
+            print(HELP.format(**shown), end="")
         case ["update"]:
             # Upgrades from wherever it was installed: GitHub or a local folder.
             _become("uv", "tool", "upgrade", "switchon")
@@ -74,7 +82,7 @@ def _choose(name: str) -> tuple[Path, str]:
         sys.exit(f'switchon: no projects in {roots}. Set "roots" in {config.path()}')
     running.update(projects)
     only = projects[0] if name and len(projects) == 1 else None
-    if only and only.command and not only.ports:
+    if only and only.command and not only.on:
         return only.path, only.command
 
     if not sys.stdin.isatty():
@@ -86,5 +94,10 @@ def _choose(name: str) -> tuple[Path, str]:
         projects = find_projects(settings["roots"], settings["commands"])
         running.update(projects)
     ask = next((p for p in projects if only and p.path == only.path), None)
-    # Leaving the list without choosing is not an error.
-    return SwitchOn(projects, name, ask).run() or sys.exit()
+    choice = SwitchOn(projects, name, ask).run()
+    if not choice:
+        on = [p.name for p in projects if p.groups and not p.ending]
+        if on:
+            print(f"still on: {', '.join(on)}")
+        sys.exit()
+    return choice

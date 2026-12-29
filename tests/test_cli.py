@@ -11,7 +11,8 @@ import time
 
 import pytest
 
-from switchon import config
+from switchon import config, running
+from switchon.detect import Project
 
 DEV = '{"scripts": {"dev": "vite"}}'
 
@@ -88,7 +89,8 @@ def test_help(switchon, broken_config):
     result = switchon("help")
     assert result.returncode == 0
     assert "switchon update" in result.stdout
-    assert "~/.config/switchon/config.json" in result.stdout
+    assert "~/.config/switchon/config.json\n" in result.stdout
+    assert "~/.local/state/switchon\n" in result.stdout
     assert switchon("--help").stdout == switchon("-h").stdout == result.stdout
 
 
@@ -166,6 +168,7 @@ def terminal(monkeypatch):
             if self.pid == 0:
                 # As in a real shell, even if the tests run in the background.
                 signal.signal(signal.SIGINT, signal.SIG_DFL)
+                termios.tcsetwinsize(0, (24, 100))
                 run = "from switchon.cli import main; main()"
                 os.execv(sys.executable, [sys.executable, "-c", run, *args])
             self.before = termios.tcgetattr(self.fd)
@@ -183,6 +186,12 @@ def terminal(monkeypatch):
         def press(self, keys: str):
             os.write(self.fd, keys.encode())
 
+        def close(self):
+            """Close the window: the system hangs up on whoever is inside."""
+            started.remove(self)
+            os.close(self.fd)
+            os.waitpid(self.pid, 0)
+
     yield Terminal
     for each in started:
         with contextlib.suppress(ProcessLookupError):
@@ -191,22 +200,42 @@ def terminal(monkeypatch):
         os.close(each.fd)
 
 
+CTRL_T = "\x14"
 SERVER = {"Makefile": "dev:\n\t@echo serving from $$PWD; sleep 60\n"}
 
 
-def test_enter_hands_a_clean_terminal_to_the_command(terminal, make):
+def test_running_here_hands_over_a_clean_terminal(terminal, make):
     # One process, because make can miss a Ctrl+C that lands while it starts another.
     server = "import os, time; print('serving from', os.getcwd()); time.sleep(60)"
     folder = make("shop")
     config.save_command(folder, shlex.join([sys.executable, "-uc", server]))
     screen = terminal()
     screen.wait_for("shop")
-    screen.press("\r")
+    screen.press(CTRL_T)
     screen.wait_for("\x1b[?1049l")  # the list left the alternate screen
     screen.wait_for(f"serving from {folder}")
     assert termios.tcgetattr(screen.fd) == screen.before
     screen.press("\x03")
     screen.wait_for("KeyboardInterrupt")
+
+
+def test_projects_stay_on_after_closing_the_list(terminal, home, make):
+    folder = make("shop")
+    config.save_command(folder, "echo serving a request; sleep 60")
+    first = terminal()
+    first.wait_for("shop")
+    first.press("\r")
+    first.wait_for("running")
+    first.press("\x1b")
+    first.wait_for("still on: shop\r\n")
+
+    second = terminal()
+    second.wait_for("running")
+    second.press("\r")
+    second.wait_for("serving a request")
+    second.press("\x18")
+    second.wait_for("off")
+    second.press("\x1b\x1b")
 
 
 def test_a_name_that_matches_several_opens_the_list_filtered(terminal, make):
@@ -215,7 +244,7 @@ def test_a_name_that_matches_several_opens_the_list_filtered(terminal, make):
     folder = make("shop-web", SERVER)
     screen = terminal("shop")
     screen.wait_for("shop-web")
-    screen.press("\x1b[B\r")
+    screen.press("\x1b[B" + CTRL_T)
     screen.wait_for(f"serving from {folder}")
 
 
@@ -226,6 +255,26 @@ def test_a_running_project_asks_even_by_name(terminal, make, serve):
     screen.wait_for("already on")
     screen.press("y")
     screen.wait_for(f"serving from {folder}")
+
+
+def test_a_project_that_is_on_without_ports_asks_too(terminal, make):
+    project = Project(make("shop"), [], "sleep 60")
+    config.save_command(project.path, project.command)
+    running.start(project)
+    screen = terminal("shop")
+    screen.wait_for("already on")
+
+
+def test_closing_the_terminal_leaves_projects_on(terminal, make):
+    project = Project(make("shop"), [], "sleep 60")
+    config.save_command(project.path, project.command)
+    screen = terminal()
+    screen.wait_for("shop")
+    screen.press("\r")
+    screen.wait_for("running")
+    screen.close()
+    running.update([project])
+    assert project.on
 
 
 def test_escape_runs_nothing(terminal, make):

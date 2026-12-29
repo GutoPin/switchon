@@ -32,6 +32,8 @@ class Project:
     # Only for projects turned on from the list:
     groups: set[int] = field(default_factory=set)
     child: Popen | None = None
+    ending: str = ""  # "stopping" or "restarting", until it is off
+    exit_code: int | None = None
 
     @property
     def name(self) -> str:

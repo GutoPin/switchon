@@ -42,6 +42,14 @@ def test_a_long_log_starts_near_its_end(log):
     assert set(text.splitlines()[:-1]) == {"x" * 99}
 
 
+def test_a_log_that_starts_again(log):
+    add(log, b"a long first run\n")
+    tail = logs.Tail(log)
+    tail.read()
+    log.write_bytes(b"second\n")
+    assert tail.read() == "second\n"
+
+
 def test_a_log_that_does_not_exist(log):
     assert logs.Tail(log).read() == ""
 
