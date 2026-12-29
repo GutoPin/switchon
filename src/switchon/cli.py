@@ -15,7 +15,7 @@ usage:
   switchon help      show this help
 
 in the list, type to filter:
-  enter    turn the project on, or see its log if it is on
+  enter    turn the project on; if it is on, see its log and answer it
   ctrl+l   see its log
   ctrl+x   stop it; again to force it
   ctrl+r   restart it
@@ -96,7 +96,7 @@ def _choose(name: str) -> tuple[Path, str]:
     ask = next((p for p in projects if only and p.path == only.path), None)
     choice = SwitchOn(projects, name, ask).run()
     if not choice:
-        on = [p.name for p in projects if p.groups and not p.ending]
+        on = [p.name for p in projects if p.holder and not p.ending]
         if on:
             print(f"still on: {', '.join(on)}")
         sys.exit()

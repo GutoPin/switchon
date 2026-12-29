@@ -31,6 +31,14 @@ def test_a_line_without_an_end_waits_until_nothing_more_comes(log):
     assert tail.read() == "Port in use, use another? (Y/n) "
 
 
+def test_a_line_shown_early_and_then_written_again(log):
+    add(log, b"wait 1")
+    tail = logs.Tail(log)
+    assert (tail.read(), tail.read()) == ("", "wait 1")
+    add(log, b"\rwait 2\ndone\n")
+    assert tail.read() == "\nwait 2\ndone\n"
+
+
 def test_a_long_log_starts_near_its_end(log):
     add(log, b"x" * 99 + b"\n")
     for _ in range(4):
@@ -61,7 +69,10 @@ def test_a_log_that_does_not_exist(log):
         ("\x1b[2J\x1b[H\x1bcready", "ready"),
         ("\x1b]0;title\x07a\x1b]8;;http://x\x1b\\b", "ab"),
         ("one\r\ntwo\n", "one\ntwo\n"),
-        ("10%\r20%\r", "10%\n20%\n"),
+        ("10%\r20%\r\n", "20%\n"),
+        ("10%\r20%", "20%"),
+        ("\x1b[2K\x1b[1G- wait\x1b[2K\x1b[Gdone\n", "done\n"),
+        ("one\n\n\n\n\ntwo\n", "one\n\ntwo\n"),
         ("a\x07\x00\x9bb\tc", "ab\tc"),
         ("diseño ● 日本", "diseño ● 日本"),
         ("arr[0] = [x]", "arr[0] = [x]"),

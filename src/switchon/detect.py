@@ -30,6 +30,7 @@ class Project:
     command: str | None
     ports: list[int] = field(default_factory=list)
     # Only for projects turned on from the list:
+    holder: int | None = None  # the process that keeps its terminal and its log
     groups: set[int] = field(default_factory=set)
     child: Popen | None = None
     ending: str = ""  # "stopping" or "restarting", until it is off
@@ -41,7 +42,7 @@ class Project:
 
     @property
     def on(self) -> bool:
-        return bool(self.ports or self.groups)
+        return bool(self.ports or self.holder)
 
 
 def find_projects(

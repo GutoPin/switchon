@@ -329,11 +329,12 @@ def test_the_log_stays_where_you_scrolled(board):
         await until(pilot, lambda: "line 200" in log_text(app))
         log = app.screen.query_one(Log)
         await until(pilot, lambda: log.is_vertical_scroll_end)
-        await pilot.press("home")
-        await until(pilot, lambda: log.scroll_y == 0)
+        await pilot.press("pageup")
+        await until(pilot, lambda: not log.is_vertical_scroll_end)
+        place = log.scroll_y
         before = len(log.lines)
         await until(pilot, lambda: len(log.lines) > before)
-        assert log.scroll_y == 0
+        assert log.scroll_y == place
 
     board(session, shop="seq -f 'line %g' 200; while sleep 0.3; do echo more; done")
 
@@ -558,3 +559,25 @@ def test_paging_never_selects_a_gap(board, home):
                 assert app.screen.current(), key
 
     board(session, **dict.fromkeys(names, "sleep 60"))
+
+
+def test_answering_in_the_log(board):
+    async def session(app, pilot):
+        await pilot.press("enter", "enter")
+        await until(pilot, lambda: "Continue? (y/n) " in log_text(app))
+        await pilot.press("y", "enter")
+        await until(pilot, lambda: "said y" in log_text(app))
+        assert app.screen.query_one(Input).value == ""
+
+    question = "read -p 'Continue? (y/n) ' answer; echo said $answer; sleep 60"
+    board(session, shop=question)
+
+
+def test_there_is_nobody_to_answer_when_it_is_off(board):
+    async def session(app, pilot):
+        await pilot.press("enter", "enter")
+        await until(pilot, lambda: shows(app, "exited 0"))
+        assert not app.screen.query_one(Input).display
+        await pilot.press("a", "enter")
+
+    board(session, shop="echo done")

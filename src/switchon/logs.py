@@ -14,8 +14,10 @@ CONTROL = re.compile(
     r"\x1b\[[0-?]*[ -/]*[@-~]"  # colors and cursor moves
     r"|\x1b\].*?(?:\x07|\x1b\\)"  # titles and links
     r"|\x1b[ -/]*[0-~]?"
-    r"|[\x00-\x08\x0b-\x1f\x7f-\x9f]"
+    r"|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]"
 )
+LINE_START = re.compile(r"\x1b\[[01]?G")
+REWRITES = re.compile(r"\r(?!\n)|\x1b\[2K|\x1b\[[01]?G")
 
 
 def path(folder: Path) -> Path:
@@ -32,6 +34,7 @@ class Tail:
         self.log = log
         self.offset = max(0, log.stat().st_size - LIMIT) if log.exists() else 0
         self.skip_line = self.offset > 0
+        self.line_open = False
         self.pending = ""
         self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
@@ -52,7 +55,12 @@ class Tail:
         # Half a line may be half a color code, so it waits until nothing more comes.
         end = self.pending.rfind("\n") + 1 if data else len(self.pending)
         text, self.pending = self.pending[:end], self.pending[end:]
-        return clean(text)
+        if self.line_open and REWRITES.match(text):
+            text = "\n" + text  # that line was already read, it cannot be changed
+        shown = clean(text)
+        if shown:
+            self.line_open = not shown.endswith("\n")
+        return shown
 
 
 def last_lines(log: Path, count: int) -> list[str]:
@@ -69,4 +77,8 @@ def last_lines(log: Path, count: int) -> list[str]:
 
 def clean(text: str) -> str:
     """Only what can be printed: a stray control code would break the whole screen."""
-    return CONTROL.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+    text = LINE_START.sub("\r", re.sub(r"\r+\n", "\n", text))
+    text = CONTROL.sub("", text)
+    # Going back to the start of a line writes it again, as progress bars do.
+    text = re.sub(r"[^\n]*\r(?=[^\n])", "", text).replace("\r", "")
+    return re.sub(r"\n{3,}", "\n\n", text)

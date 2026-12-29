@@ -101,6 +101,7 @@ class SwitchOn(App[tuple[Path, str]]):
     .-tiny #detail { display: none; }
 
     Log { height: 1fr; margin-top: 1; padding: 0 1; background: transparent; }
+    #answer { margin-top: 1; padding: 0 1; }
 
     ModalScreen { align: center middle; background: $background 70%; }
     #dialog { width: 64; max-width: 100%; height: auto; padding: 1 3; background: $surface; }
@@ -130,7 +131,7 @@ class SwitchOn(App[tuple[Path, str]]):
         """Find out what is on now and show it."""
         running.update(self.projects)
         for project in self.projects:
-            if not project.groups:
+            if not project.holder:
                 self.settle(project)
         for screen in self.screen_stack:
             if isinstance(screen, ProjectScreen) and screen.is_mounted:
@@ -190,7 +191,7 @@ class ProjectScreen(Screen):
             label.update(content)
 
     def is_ours(self, project: Project) -> bool:
-        if project.on and not project.groups:
+        if project.on and not project.holder:
             self.app.say(f"{project.name} was started in another terminal")
             return False
         return True
@@ -340,7 +341,7 @@ class ProjectList(ProjectScreen):
         title = Content.assemble(project.name, " ", folder)
         self.query_one("#detail").border_title = title
         self.put("#detail", self.detail(project))
-        if project.groups:
+        if project.holder:
             actions = ["enter logs", "ctrl+x stop", "ctrl+r restart"]
         elif project.on:
             actions = ["enter run a copy", "tab command"]
@@ -355,7 +356,7 @@ class ProjectList(ProjectScreen):
     def detail(self, project: Project) -> Content:
         room = max(1, self.query_one("#detail").content_size.height)
         output = logs.last_lines(logs.path(project.path), room)
-        if project.on and not project.groups:
+        if project.on and not project.holder:
             lines = ["Started in another terminal, its output is there."]
         elif output:
             lines = output
@@ -399,7 +400,7 @@ class ProjectList(ProjectScreen):
 
     def action_enter(self) -> None:
         project = self.current()
-        if project and project.groups:
+        if project and project.holder:
             self.app.push_screen(ProjectLog(project))
         elif project:
             self.run_project(project)
@@ -460,7 +461,13 @@ class ProjectList(ProjectScreen):
 
 
 class ProjectLog(ProjectScreen):
-    BINDINGS = (Binding("escape", "dismiss"),)
+    BINDINGS = (
+        Binding("escape", "dismiss"),
+        Binding("up", "scroll('scroll_up')", priority=True),
+        Binding("down", "scroll('scroll_down')", priority=True),
+        Binding("pageup", "scroll('page_up')", priority=True),
+        Binding("pagedown", "scroll('page_down')", priority=True),
+    )
 
     def __init__(self, project: Project) -> None:
         super().__init__()
@@ -477,7 +484,10 @@ class ProjectLog(ProjectScreen):
                 )
             )
             yield Label(id="state", classes="end")
-        yield Log(highlight=True, max_lines=10_000)
+        log = Log(highlight=True, max_lines=10_000)
+        log.can_focus = False
+        yield log
+        yield Input(placeholder="type an answer, enter sends it", id="answer")
         yield Label(classes="keys")
 
     def on_mount(self) -> None:
@@ -487,6 +497,13 @@ class ProjectLog(ProjectScreen):
 
     def current(self) -> Project:
         return self.project
+
+    def action_scroll(self, action: str) -> None:
+        getattr(self.query_one(Log), f"action_{action}")()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        running.answer(self.project, event.value)
+        event.input.clear()
 
     def follow(self) -> None:
         log = self.query_one(Log)
@@ -501,6 +518,10 @@ class ProjectLog(ProjectScreen):
     def show_state(self) -> None:
         switch = (f"{ON} ", "$primary") if self.project.on else (f"{OFF} ", "$faint")
         self.put("#state", Content.assemble(switch, state(self.project) or "off"))
+        answer = self.query_one("#answer")
+        if answer.display != bool(self.project.holder):
+            answer.display = bool(self.project.holder)
+            answer.focus()
         actions = ["ctrl+r turn on"]
         if self.project.on:
             actions = ["ctrl+x stop", "ctrl+r restart"]

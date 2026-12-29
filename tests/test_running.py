@@ -103,7 +103,7 @@ def is_on(project) -> bool:
 
 
 def output(project) -> str:
-    return logs.path(project.path).read_text()
+    return logs.clean(logs.path(project.path).read_text())
 
 
 def test_turning_on_runs_in_the_folder_and_writes_to_the_log(turn_on):
@@ -117,6 +117,69 @@ def test_turning_on_runs_in_the_folder_and_writes_to_the_log(turn_on):
 def test_python_output_reaches_the_log_at_once(turn_on):
     project = turn_on(python("import time; print('ready'); time.sleep(60)"))
     wait_until(lambda: output(project) == "ready\n")
+
+
+def test_the_command_sees_a_terminal(turn_on):
+    """Otherwise most programs do not ask anything, they fail or choose alone."""
+    project = turn_on("[ -t 0 ] && [ -t 1 ] && [ -t 2 ] && echo $TERM; stty size")
+    wait_until(lambda: output(project) == "dumb\n40 120\n")
+
+
+def test_answering(turn_on):
+    code = "print('hello', input('Your name? ')); input(); print('bye')"
+    project = turn_on(python(code))
+    wait_until(lambda: "Your name? " in output(project))
+    assert is_on(project)
+    running.answer(project, "Ada")
+    wait_until(lambda: "hello Ada" in output(project))
+    running.answer(project, "")
+    wait_until(lambda: "bye" in output(project))
+    wait_until(lambda: not is_on(project))
+
+
+def test_answering_a_program_that_reads_single_keys(turn_on):
+    code = (
+        "import sys, tty; tty.setraw(0); print('ready');print(repr(sys.stdin.read(2)))"
+    )
+    project = turn_on(python(code))
+    wait_until(lambda: "ready" in output(project))
+    is_on(project)
+    running.answer(project, "r")
+    wait_until(lambda: r"'r\r'" in output(project))
+
+
+def test_answering_one_turned_on_by_another_list(turn_on):
+    project = turn_on("read line; echo got $line; sleep 60")
+    other = Project(project.path, [], None)
+    assert is_on(other)
+    running.answer(other, "it")
+    wait_until(lambda: "got it" in output(project))
+
+
+def test_files_in_the_project_do_not_replace_our_modules(make):
+    folder = make("shop", {"pty.py": "raise SystemExit(9)", "os.py": "boom"})
+    project = Project(folder, [], "echo fine")
+    running.start(project)
+    wait_until(lambda: output(project) == "fine\n")
+
+
+def test_the_exit_code_of_the_command(turn_on):
+    project = turn_on("exit 7")
+    assert project.child.wait(10) == 7
+
+
+def test_stopping_lets_the_command_say_goodbye(turn_on):
+    """What it writes while it stops must reach the log, and it is on until then."""
+    project = turn_on(
+        "trap 'sleep 0.4; echo clean; exit' TERM; echo ready; while :; do sleep 0.1; done"
+    )
+    wait_until(lambda: "ready" in output(project))
+    assert is_on(project)
+    running.stop(project)
+    time.sleep(0.2)
+    assert is_on(project)
+    wait_until(lambda: not is_on(project))
+    assert output(project).endswith("\nclean\n")
 
 
 def test_the_input_never_ends(turn_on):
@@ -152,8 +215,7 @@ def test_it_is_still_on_for_whoever_looks_later(make):
 
 def test_turning_off_ends_everything_it_started(turn_on):
     project = turn_on("sleep 60 & sleep 60")
-    assert is_on(project)
-    groups = project.groups
+    groups = wait_until(lambda: is_on(project) and project.groups)
     running.stop(project)
     wait_until(lambda: not is_on(project))
     for group in groups:
@@ -170,6 +232,14 @@ def test_turning_off_by_force(turn_on):
     assert is_on(project)
     running.stop(project, force=True)
     wait_until(lambda: not is_on(project))
+
+
+def test_turning_off_what_has_just_ended(turn_on):
+    project = turn_on("exit")
+    assert is_on(project)
+    project.child.wait(10)
+    running.stop(project)
+    running.answer(project, "too late")
 
 
 def test_reading_the_log_is_not_being_on(turn_on):
