@@ -19,12 +19,12 @@ DEV = '{"scripts": {"dev": "vite"}}'
 
 @pytest.fixture
 def switchon(home, tmp_path):
-    """Run the real program with a PATH where npm only says where it ran."""
+    """Run the real program with a PATH where npm only says how it was called."""
     bin = tmp_path / "bin"
     bin.mkdir()
     (bin / "bash").symlink_to("/usr/bin/bash")
     npm = bin / "npm"
-    npm.write_text('#!/bin/bash\necho "npm $* in $PWD"\nexit 7\n')
+    npm.write_text('#!/bin/bash\necho "${0##*/} $* in $PWD"\nexit 7\n')
     npm.chmod(0o755)
 
     def run(*args: str):
@@ -76,6 +76,44 @@ def test_the_command_gets_default_signals(switchon, make, home):
     path.parent.mkdir(parents=True)
     path.write_text('{"commands": {"~/dev/shop": "trap"}}')
     assert "SIGPIPE" not in switchon("shop").stdout
+
+
+@pytest.fixture
+def broken_config(home):
+    path = home / ".config/switchon/config.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{oops")
+
+
+def test_help(switchon, broken_config):
+    result = switchon("help")
+    assert result.returncode == 0
+    assert "switchon update" in result.stdout
+    assert "~/.config/switchon/config.json" in result.stdout
+    assert switchon("--help").stdout == switchon("-h").stdout == result.stdout
+
+
+@pytest.mark.parametrize("args", [["--nope"], ["shop", "extra"]])
+def test_arguments_it_does_not_know(switchon, make, args):
+    make("shop", {"package.json": DEV})
+    result = switchon(*args)
+    assert (result.returncode, result.stdout) == (2, "")
+    assert result.stderr == f'switchon: cannot understand "{" ".join(args)}"' + (
+        ', see "switchon help"\n'
+    )
+
+
+def test_update_hands_over_to_uv(switchon, broken_config, tmp_path):
+    (tmp_path / "bin/uv").symlink_to("npm")
+    result = switchon("update")
+    assert result.stdout.startswith("uv tool upgrade switchon in ")
+    assert result.returncode == 7
+
+
+def test_update_without_uv(switchon):
+    result = switchon("update")
+    assert result.returncode == 1
+    assert result.stderr == "switchon: uv is not installed\n"
 
 
 def test_unknown_name(switchon, make):

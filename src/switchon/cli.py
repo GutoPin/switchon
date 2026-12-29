@@ -1,27 +1,50 @@
-import argparse
 import os
 import re
 import signal
 import subprocess
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 from switchon import config, running
 from switchon.detect import find_projects
 
+HELP = """\
+usage:
+  switchon           open the list of projects
+  switchon <name>    run a project; part of its name is enough
+  switchon update    install the latest version
+  switchon help      show this help
+
+in the list, type to filter:
+  enter   run the project
+  tab     change its command
+  esc     quit
+
+Project folders and saved commands are in {config}
+"""
+
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        prog="switchon",
-        description="Pick one of your projects and run it, without going into its folder.",
-    )
-    parser.add_argument(
-        "project",
-        nargs="?",
-        default="",
-        help="run this project without opening the list",
-    )
-    name = parser.parse_args().project
+    match sys.argv[1:]:
+        case ["help" | "-h" | "--help"]:
+            print(HELP.format(config=config.tilde(config.path())), end="")
+        case ["update"]:
+            # Upgrades from wherever it was installed: GitHub or a local folder.
+            _become("uv", "tool", "upgrade", "switchon")
+        case []:
+            _run("")
+        case [name] if not name.startswith("-"):
+            _run(name)
+        case unknown:
+            print(
+                f'switchon: cannot understand "{" ".join(unknown)}", see "switchon help"',
+                file=sys.stderr,
+            )
+            sys.exit(2)
+
+
+def _run(name: str) -> None:
     try:
         folder, command = _choose(name)
     except config.ConfigError as error:
@@ -29,11 +52,18 @@ def main() -> None:
     if missing := missing_program(command, folder):
         sys.exit(f"switchon: {missing} is not installed")
     os.chdir(folder)
+    _become("bash", "-c", command)
+
+
+def _become(*command: str) -> NoReturn:
+    """Replace this process, so keys, colors and Ctrl+C go straight to the command."""
     # Python ignores these, and the command would inherit that.
     for ignored in (signal.SIGPIPE, signal.SIGXFSZ):
         signal.signal(ignored, signal.SIG_DFL)
-    # Replaces this process, so keys, colors and Ctrl+C go straight to the command.
-    os.execvp("bash", ["bash", "-c", command])
+    try:
+        os.execvp(command[0], command)
+    except FileNotFoundError:
+        sys.exit(f"switchon: {command[0]} is not installed")
 
 
 def _choose(name: str) -> tuple[Path, str]:
