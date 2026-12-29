@@ -8,6 +8,9 @@ dependencies = [
     "textual>=8.2.8",
 ]
 
+[project.scripts]
+switchon = "switchon.cli:main"
+
 [build-system]
 requires = ["uv_build>=0.13.0,<0.14"]
 build-backend = "uv_build"

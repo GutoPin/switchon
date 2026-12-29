@@ -34,11 +34,21 @@ class Project:
         return self.path.name
 
 
-def find_projects(roots: list[str], commands: dict[str, str]) -> list[Project]:
-    """Every visible folder of each root, with the saved command or the detected one."""
+def find_projects(
+    roots: list[str], commands: dict[str, str], name: str = ""
+) -> list[Project]:
+    """The visible folders of each root, with the saved command or the detected one.
+
+    With a name, only the folders called that or, if there are none, containing it.
+    """
     saved = {Path(folder).expanduser(): command for folder, command in commands.items()}
     folders = [
         path for root in roots for path in _visible_folders(Path(root).expanduser())
+    ]
+    # Filtered before detecting: one project on a slow disk would delay all the others.
+    wanted = name.casefold()
+    folders = [p for p in folders if p.name.casefold() == wanted] or [
+        p for p in folders if wanted in p.name.casefold()
     ]
     projects = []
     for path in dict.fromkeys(folders):
