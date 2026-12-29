@@ -1,7 +1,4 @@
-"""The output of the projects turned on from the list, one file for each.
-
-shortcut: a log grows until its project is turned on again, cap it when that hurts.
-"""
+"""One log per project. It has no size limit and starts over on each run."""
 
 import codecs
 import hashlib
@@ -52,11 +49,11 @@ class Tail:
         if self.skip_line:  # it started in the middle of one
             self.pending = self.pending.partition("\n")[2]
             self.skip_line = False
-        # Half a line may be half a color code, so it waits until nothing more comes.
+        # An unfinished line can end in half a color code: hold it until output pauses.
         end = self.pending.rfind("\n") + 1 if data else len(self.pending)
         text, self.pending = self.pending[:end], self.pending[end:]
         if self.line_open and REWRITES.match(text):
-            text = "\n" + text  # that line was already read, it cannot be changed
+            text = "\n" + text  # too late to rewrite a line already shown
         shown = clean(text)
         if shown:
             self.line_open = not shown.endswith("\n")
@@ -76,9 +73,9 @@ def last_lines(log: Path, count: int) -> list[str]:
 
 
 def clean(text: str) -> str:
-    """Only what can be printed: a stray control code would break the whole screen."""
+    """Remove control codes, which would break the screen."""
     text = LINE_START.sub("\r", re.sub(r"\r+\n", "\n", text))
     text = CONTROL.sub("", text)
-    # Going back to the start of a line writes it again, as progress bars do.
+    # Progress bars rewrite their line: keep only the last version.
     text = re.sub(r"[^\n]*\r(?=[^\n])", "", text).replace("\r", "")
     return re.sub(r"\n{3,}", "\n\n", text)

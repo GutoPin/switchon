@@ -1,11 +1,11 @@
 """Find which projects are on, turn them on and turn them off.
 
-A project is on when a process listens on a port from inside its folder, or when it
-was turned on here. In that case a small process, the holder, outlives the list: it
-gives the command a terminal, copies what it prints to the log and passes on answers.
+A project is on when a process inside its folder listens on a port, or when it was
+turned on here. Those run under a holder: a small process that gives the command a
+terminal, writes its output to the log, passes on answers and outlives the list.
 
-shortcut: Linux only and blind to other users' processes (such as ports published by
-Docker), look at lsof when macOS support is needed.
+Reads /proc, so it is Linux only and cannot see other users' processes, such as ports
+published by Docker.
 """
 
 import contextlib
@@ -85,10 +85,9 @@ def start(project: Project) -> None:
 
 
 def answer(project: Project, text: str) -> None:
-    """Type this and press enter in the terminal of the command.
+    """Type a line in the command's terminal.
 
-    shortcut: always with enter, which a program that reads single keys takes as one
-    more key. Send keys alone when one of those needs it.
+    Programs that read single keys get the enter as one more key.
     """
     with contextlib.suppress(OSError):  # it may have just ended
         fd = os.open(PROC / str(project.holder) / "fd/0", os.O_WRONLY)
@@ -100,7 +99,7 @@ def answer(project: Project, text: str) -> None:
 
 def stop(project: Project, force: bool = False) -> None:
     """End everything it started. Only for projects turned on here."""
-    # The holder ends by itself, after copying the last words of the command.
+    # The holder is left alone: it exits after logging the last output.
     groups = project.groups
     with contextlib.suppress(ProcessLookupError):
         groups = groups or {os.getpgid(project.holder)}

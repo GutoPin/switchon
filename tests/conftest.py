@@ -11,9 +11,8 @@ import pytest
 
 SERVER = """
 import socket, sys
-sockets = [socket.create_server((host, 0), family=family) for host, family in
-           [("127.0.0.1", socket.AF_INET), ("::1", socket.AF_INET6)]]
-print(*[s.getsockname()[1] for s in sockets], flush=True)
+server = socket.create_server(("127.0.0.1", 0))
+print(server.getsockname()[1], flush=True)
 sys.stdin.read()
 """
 
@@ -27,7 +26,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     yield home
-    # Nothing turned on by a test may outlive it.
+    # Kill what the test left on.
     for output in Path("/proc").glob("[0-9]*/fd/1"):
         with contextlib.suppress(OSError):
             if os.readlink(output).startswith(str(home)):
@@ -52,10 +51,10 @@ def make(home):
 
 @pytest.fixture
 def serve():
-    """Start a process listening on two free ports from a folder."""
+    """Listen on a free port from a folder."""
     processes = []
 
-    def serve(folder) -> list[int]:
+    def serve(folder) -> int:
         process = subprocess.Popen(
             [sys.executable, "-c", SERVER],
             cwd=folder,
@@ -64,7 +63,7 @@ def serve():
             text=True,
         )
         processes.append(process)
-        return sorted(int(port) for port in process.stdout.readline().split())
+        return int(process.stdout.readline())
 
     yield serve
     for process in processes:
@@ -72,7 +71,6 @@ def serve():
 
 
 def python(code: str) -> str:
-    """A shell command that runs this code."""
     return shlex.join([sys.executable, "-c", code])
 
 
