@@ -40,7 +40,8 @@ def save_command(folder: Path, command: str) -> None:
     draft = target.with_suffix(".tmp")
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        draft.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+        draft.write_text(text, encoding="utf-8")
         os.replace(draft, target)
     except OSError as error:
         raise ConfigError(f"could not save {path()}: {error.strerror}") from error
@@ -53,7 +54,7 @@ def tilde(folder: Path) -> str:
 
 def _read() -> dict:
     try:
-        data = json.loads(path().read_text())
+        data = json.loads(path().read_bytes())
     except FileNotFoundError:
         return {}
     except OSError as error:

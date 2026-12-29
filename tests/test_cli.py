@@ -1,9 +1,17 @@
+import contextlib
 import os
+import pty
+import select
+import shlex
+import signal
 import subprocess
 import sys
+import termios
+import time
 
 import pytest
 
+from switchon import config
 from switchon.cli import missing_program
 
 DEV = '{"scripts": {"dev": "vite"}}'
@@ -55,10 +63,19 @@ def test_the_exact_name_wins(switchon, make):
 
 def test_a_saved_command_runs_with_bash(switchon, make, home):
     make("shop", {"package.json": DEV})
-    config = home / ".config/switchon/config.json"
-    config.parent.mkdir(parents=True)
-    config.write_text('{"commands": {"~/dev/shop": "X=1; echo \\"$X ${BASH##*/}\\""}}')
+    path = home / ".config/switchon/config.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"commands": {"~/dev/shop": "X=1; echo \\"$X ${BASH##*/}\\""}}')
     assert switchon("shop").stdout == "1 bash\n"
+
+
+def test_the_command_gets_default_signals(switchon, make, home):
+    """Python ignores some signals, and an ignored signal survives exec."""
+    make("shop")
+    path = home / ".config/switchon/config.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"commands": {"~/dev/shop": "trap"}}')
+    assert "SIGPIPE" not in switchon("shop").stdout
 
 
 def test_unknown_name(switchon, make):
@@ -76,12 +93,12 @@ def test_a_program_that_is_not_installed(switchon, make):
 
 
 def test_a_bad_config_is_reported(switchon, home):
-    config = home / ".config/switchon/config.json"
-    config.parent.mkdir(parents=True)
-    config.write_text("{oops")
+    path = home / ".config/switchon/config.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{oops")
     result = switchon("shop")
     assert result.returncode == 1
-    assert str(config) in result.stderr
+    assert str(path) in result.stderr
     assert "Traceback" not in result.stderr
 
 
@@ -98,6 +115,89 @@ def test_a_question_without_a_terminal_is_an_error(switchon, make):
         result = switchon(*args)
         assert result.returncode == 1
         assert result.stderr == "switchon: the list needs a terminal\n"
+
+
+@pytest.fixture
+def terminal(monkeypatch):
+    """Run the real program in a pseudo-terminal."""
+    monkeypatch.setenv("TERM", "xterm-256color")
+    started = []
+
+    class Terminal:
+        def __init__(self, *args: str):
+            self.pid, self.fd = pty.fork()
+            if self.pid == 0:
+                # As in a real shell, even if the tests run in the background.
+                signal.signal(signal.SIGINT, signal.SIG_DFL)
+                run = "from switchon.cli import main; main()"
+                os.execv(sys.executable, [sys.executable, "-c", run, *args])
+            self.before = termios.tcgetattr(self.fd)
+            self.output = ""
+            started.append(self)
+
+        def wait_for(self, text: str):
+            deadline = time.monotonic() + 10
+            while text not in self.output:
+                assert time.monotonic() < deadline, self.output
+                if select.select([self.fd], [], [], 0.1)[0]:
+                    self.output += os.read(self.fd, 65536).decode(errors="replace")
+            self.output = self.output.partition(text)[2]
+
+        def press(self, keys: str):
+            os.write(self.fd, keys.encode())
+
+    yield Terminal
+    for each in started:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(each.pid, signal.SIGKILL)
+        os.waitpid(each.pid, 0)
+        os.close(each.fd)
+
+
+SERVER = {"Makefile": "dev:\n\t@echo serving from $$PWD; sleep 60\n"}
+
+
+def test_enter_hands_a_clean_terminal_to_the_command(terminal, make):
+    # One process, because make can miss a Ctrl+C that lands while it starts another.
+    server = "import os, time; print('serving from', os.getcwd()); time.sleep(60)"
+    folder = make("shop")
+    config.save_command(folder, shlex.join([sys.executable, "-uc", server]))
+    screen = terminal()
+    screen.wait_for("shop")
+    screen.press("\r")
+    screen.wait_for("\x1b[?1049l")  # the list left the alternate screen
+    screen.wait_for(f"serving from {folder}")
+    assert termios.tcgetattr(screen.fd) == screen.before
+    screen.press("\x03")
+    screen.wait_for("KeyboardInterrupt")
+
+
+def test_a_name_that_matches_several_opens_the_list_filtered(terminal, make):
+    make("blog", SERVER)
+    make("shop-api", SERVER)
+    folder = make("shop-web", SERVER)
+    screen = terminal("shop")
+    screen.wait_for("shop-web")
+    screen.press("\x1b[B\r")
+    screen.wait_for(f"serving from {folder}")
+
+
+def test_a_running_project_asks_even_by_name(terminal, make, serve):
+    folder = make("shop", SERVER)
+    serve(folder)
+    screen = terminal("shop")
+    screen.wait_for("already on")
+    screen.press("y")
+    screen.wait_for(f"serving from {folder}")
+
+
+def test_escape_runs_nothing(terminal, make):
+    make("shop", SERVER)
+    screen = terminal()
+    screen.wait_for("shop")
+    screen.press("\x1b")
+    screen.wait_for("\x1b[?1049l")
+    assert termios.tcgetattr(screen.fd) == screen.before
 
 
 @pytest.mark.parametrize(
