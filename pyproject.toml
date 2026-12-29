@@ -1,12 +1,18 @@
 [project]
 name = "switchon"
 version = "0.1.0"
-description = "Pick one of your projects and run it, without going into its folder"
+description = "Turn your local projects on and off from one terminal screen"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "GutoPin" }]
 requires-python = ">=3.12"
 dependencies = [
     "textual>=8.2.8",
 ]
+
+[project.urls]
+Repository = "https://github.com/GutoPin/switchon"
 
 [project.scripts]
 switchon = "switchon.cli:main"
