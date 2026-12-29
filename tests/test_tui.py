@@ -4,6 +4,7 @@ import os
 
 import pytest
 from conftest import SERVER, python
+from textual.content import Content
 from textual.widgets import Input, Log, OptionList
 
 from switchon import config, running
@@ -34,12 +35,6 @@ def press(home):
                 app.seen = text(app.screen)
                 app.typed = [box.value for box in app.screen.query(Input)]
                 app.titles = labels(app.screen)
-                app.headings = [
-                    str(option.prompt).strip()
-                    for rows in app.screen.query(OptionList)
-                    for option in rows.options
-                    if option.disabled
-                ]
 
         asyncio.run(session())
         return app.return_value, app
@@ -71,12 +66,12 @@ def test_rows_go_from_on_to_without_command(press, make, serve):
     _, app = press()
 
     assert app.seen == [
-        f"● shop :{a} :{b} npm run dev",
-        "○ blog npm run dev",
-        "○ vault choose one (2)",
-        "○ api no command",
+        f"━● shop :{a} :{b} npm run dev",
+        "○━ blog npm run dev",
+        "○━ vault choose one (2)",
+        "○━ api no command",
     ]
-    assert app.headings == ["On", "Projects", "No command"]
+    assert "switch ━● on" in app.titles
     assert "1 on 4 projects" in app.titles
 
 
@@ -95,14 +90,11 @@ def test_the_highlighted_row_stands_out(make):
         async with app.run_test() as pilot:
             await pilot.pause()
             rows = app.screen.query_one(OptionList)
-            # After the heading.
-            first, second = (rows.render_line(y) for y in (1, 2))
-            assert "blog" in first.text
-            colors = [
-                {segment.style.bgcolor for segment in line} for line in (first, second)
-            ]
-            assert len(colors[0]) == 1
-            assert colors[0] != colors[1]
+            first, second = (rows.render_line(y) for y in (0, 1))
+            assert first.text.split()[1] == "blog"
+            assert {part.style.bgcolor for part in first}.isdisjoint(
+                part.style.bgcolor for part in second
+            )
 
     asyncio.run(session())
 
@@ -117,7 +109,7 @@ def test_typing_filters(press, make):
 def test_the_exact_name_is_selected(press, make):
     make("a-shop", {"package.json": DEV})
     shop = make("shop", {"package.json": DEV})
-    assert press(name="shop")[1].seen[0].startswith("○ a-shop")
+    assert press(name="shop")[1].seen[0].startswith("○━ a-shop")
     assert press("ctrl+t", name="shop")[0] == (shop, "npm run dev")
 
 
@@ -155,7 +147,7 @@ def test_escape_while_choosing_goes_back_without_saving(press, make, home):
     make("vault", TWO)
     choice, app = press("enter", "escape")
     assert (choice, app._exit, saved(home)) == (None, False, {})
-    assert app.seen == ["○ vault choose one (2)"]
+    assert app.seen == ["○━ vault choose one (2)"]
 
 
 def test_tab_changes_the_command_and_stays_in_the_list(press, make, home):
@@ -164,7 +156,7 @@ def test_tab_changes_the_command_and_stays_in_the_list(press, make, home):
     choice, app = press("tab", "tab", "l", "s", "enter")
 
     assert (choice, app._exit) == (None, False)
-    assert app.seen == ["○ shop ls"]
+    assert app.seen == ["○━ shop ls"]
     assert saved(home) == {"~/dev/shop": "ls"}
 
 
@@ -184,7 +176,7 @@ def test_a_running_project_asks_before_a_second_copy(press, make, serve):
     assert f":{port}" in " ".join(app.titles)
 
     assert press("enter", "enter")[0] is None
-    assert press("enter", "escape")[1].seen[0].startswith("● shop")
+    assert press("enter", "escape")[1].seen[0].startswith("━● shop")
     assert press("ctrl+t", "y")[0] == (shop, "npm run dev")
 
 
@@ -221,7 +213,7 @@ def test_a_command_that_cannot_be_saved_does_not_run(press, make, home):
 
 def test_names_and_commands_are_shown_as_they_are(press, make):
     make("[red]shop", {"cmd/[id]/main.go": "", "go.mod": ""})
-    assert press()[1].seen == ["○ [red]shop go run './cmd/[id]'"]
+    assert press()[1].seen == ["○━ [red]shop go run './cmd/[id]'"]
     assert press("tab")[1].seen == ["go run './cmd/[id]'"]
 
 
@@ -229,7 +221,7 @@ def test_repeated_names_show_their_folder(press, make, home):
     make("shop", {"package.json": DEV})
     (home / "work/shop").mkdir(parents=True)
     _, app = press(roots=("~/dev", "~/work"))
-    assert app.seen == ["○ ~/dev/shop npm run dev", "○ ~/work/shop no command"]
+    assert app.seen == ["○━ ~/dev/shop npm run dev", "○━ ~/work/shop no command"]
 
 
 @pytest.fixture
@@ -276,9 +268,9 @@ def log_text(app) -> str:
 
 def test_enter_turns_on_and_the_list_stays(board):
     async def session(app, pilot):
-        assert text(app.screen)[0].startswith("○ blog")
+        assert text(app.screen)[0].startswith("○━ blog")
         await pilot.press("s", "enter")
-        await until(pilot, lambda: shows(app, "● shop"))
+        await until(pilot, lambda: shows(app, "━● shop"))
         await until(pilot, lambda: shows(app, " :"))
         assert app.projects[1].ports
 
@@ -290,7 +282,7 @@ def test_a_project_without_ports_is_shown_as_running(board):
     async def session(app, pilot):
         await pilot.press("enter")
         await pilot.pause()
-        assert text(app.screen) == ["● shop running sleep 60"]
+        assert text(app.screen) == ["━● shop running sleep 60"]
         assert shows(app, "1 on 1 projects")
 
     board(session, shop="sleep 60")
@@ -300,7 +292,7 @@ def test_a_command_that_fails_says_so_and_keeps_its_log(board):
     async def session(app, pilot):
         await pilot.press("enter")
         await until(pilot, lambda: "exited 3" in text(app.screen)[0])
-        assert text(app.screen)[0].startswith("✗ shop")
+        assert text(app.screen)[0].startswith("○━ shop")
         await pilot.press("ctrl+l")
         await until(pilot, lambda: "port taken" in log_text(app))
         assert shows(app, "exited 3")
@@ -313,7 +305,7 @@ def test_a_program_that_is_not_installed_is_not_started(board, home):
         await pilot.press("enter")
         await pilot.pause()
         assert [n.message for n in app._notifications] == ["nope-cli is not installed"]
-        assert text(app.screen) == ["○ shop nope-cli"]
+        assert text(app.screen) == ["○━ shop nope-cli"]
 
     board(session, shop="nope-cli")
 
@@ -324,7 +316,7 @@ def test_enter_on_a_project_that_is_on_follows_its_log(board):
         await until(pilot, lambda: "line 3" in log_text(app))
         await pilot.press("escape")
         await pilot.pause()
-        assert text(app.screen)[0].startswith("● shop")
+        assert text(app.screen)[0].startswith("━● shop")
         assert app.projects[0].on
 
     command = "for i in 1 2 3; do echo line $i; sleep 0.3; done; sleep 60"
@@ -355,7 +347,7 @@ def test_stop(board, from_log):
         await until(pilot, lambda: not app.projects[0].on)
         await pilot.press("escape") if from_log else None
         await pilot.pause()
-        assert text(app.screen) == ["○ shop sleep 60"]
+        assert text(app.screen) == ["○━ shop sleep 60"]
 
     board(session, shop="sleep 60")
 
@@ -383,7 +375,7 @@ def test_restart(board, on):
         first = shop.child
         await pilot.press("ctrl+r")
         await until(pilot, lambda: shop.child and shop.child is not first)
-        await until(pilot, lambda: text(app.screen) == ["● shop running sleep 60"])
+        await until(pilot, lambda: text(app.screen) == ["━● shop running sleep 60"])
         assert not first or first.returncode is not None
 
     board(session, shop="sleep 60")
@@ -451,7 +443,7 @@ def test_closing_the_list_leaves_projects_on(board):
     assert shop.on
 
     async def again(app, pilot):
-        await until(pilot, lambda: text(app.screen) == ["● shop running sleep 60"])
+        await until(pilot, lambda: text(app.screen) == ["━● shop running sleep 60"])
         await pilot.press("ctrl+x")
         await until(pilot, lambda: not app.projects[0].on)
 
@@ -461,10 +453,10 @@ def test_closing_the_list_leaves_projects_on(board):
 def test_the_selection_follows_a_project_that_moves(board):
     async def session(app, pilot):
         await pilot.press("down", "down", "enter")
-        await until(pilot, lambda: text(app.screen)[0].startswith("● shop"))
+        await until(pilot, lambda: text(app.screen)[0].startswith("━● shop"))
         assert app.screen.current().name == "shop"
         await pilot.press("ctrl+x")
-        await until(pilot, lambda: text(app.screen)[-1].startswith("○ shop"))
+        await until(pilot, lambda: text(app.screen)[-1].startswith("○━ shop"))
         assert app.screen.current().name == "shop"
 
     board(session, api="ls", blog="ls", shop="sleep 60")
@@ -480,7 +472,8 @@ def test_no_log_yet(board):
 
 
 def detail(app) -> str:
-    return str(app.screen.query_one("#detail").render())
+    panel = app.screen.query_one("#detail")
+    return f"{Content.from_markup(panel.border_title).plain}\n{panel.content}"
 
 
 def test_the_panel_follows_the_output_of_the_selected_project(board, home):
@@ -507,8 +500,8 @@ def test_the_panel_explains_a_project_without_output(press, make):
 
 def test_a_command_with_several_lines_takes_one_row(board):
     async def session(app, pilot):
-        assert text(app.screen) == ["○ shop echo a echo b"]
-        assert "\n" not in str(app.screen.rows[1])
+        assert text(app.screen) == ["○━ shop echo a echo b"]
+        assert "\n" not in str(app.screen.rows[0])
 
     board(session, shop="echo a\necho b")
 
@@ -527,7 +520,7 @@ def test_the_list_fits_any_height(make, height):
             )
             assert rows.region.height >= 3
             assert last.region.bottom <= height
-            assert app.screen.query_one("#logo").display == (height == 50)
+            assert app.screen.query_one("#detail").display == (height > 10)
 
     asyncio.run(session())
 
@@ -552,7 +545,7 @@ def test_looking_while_a_log_opens(board):
     board(session, shop="ls")
 
 
-def test_paging_never_selects_a_heading(board, home):
+def test_paging_never_selects_a_gap(board, home):
     names = [f"p{n:02}" for n in range(40)]
     for name in ("notes-a", "notes-b"):
         (home / "dev" / name).mkdir()
