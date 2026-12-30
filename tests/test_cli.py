@@ -111,10 +111,11 @@ def test_run_here_gets_a_clean_terminal(terminal, make):
 
 
 def test_projects_stay_on_after_quitting(terminal, make):
+    config.save_command(make("blog"), "sleep 60")
     config.save_command(make("shop"), "echo serving; sleep 60")
     first = terminal()
     first.wait_for("shop")
-    first.press("\r")
+    first.press("shop\r")  # all at once, as when typing before it is ready
     first.wait_for("running")
     first.press("\x1b")
     first.wait_for("still on: shop\r\n")

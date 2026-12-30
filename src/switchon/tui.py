@@ -6,12 +6,14 @@ from pathlib import Path
 from typing import ClassVar
 
 from rich.cells import cell_len, set_cell_size
-from rich.terminal_theme import TerminalTheme
+from rich.segment import Segment
+from rich.style import Style
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.content import Content
 from textual.screen import ModalScreen, Screen
+from textual.strip import Strip
 from textual.theme import Theme
 from textual.widgets import Input, Label, Log, OptionList
 from textual.widgets.option_list import Option
@@ -22,32 +24,15 @@ from switchon.detect import Project
 NAME_WIDTH = 28
 STATE_WIDTH = 14
 
-ON, OFF = "━●", "○━"
-
+# The terminal's own colors, whatever they are.
 THEME = Theme(
     name="switchon",
-    background="#0c0c0c",
-    surface="#161616",
-    panel="#2a2a2a",
-    foreground="#ededed",
-    primary="#ffc857",
-    error="#ff7a6b",
-    variables={"muted": "#949494", "faint": "#6e6e6e"},
-)
-# What Textual paints links, numbers and paths with in a log.
-ANSI = TerminalTheme(
-    (12, 12, 12),
-    (237, 237, 237),
-    [
-        (42, 42, 42),
-        (255, 122, 107),
-        (168, 204, 140),
-        (255, 200, 87),
-        (138, 180, 248),
-        (200, 180, 160),
-        (255, 200, 87),
-        (237, 237, 237),
-    ],
+    ansi=True,
+    primary="ansi_green",
+    error="ansi_red",
+    foreground="ansi_default",
+    background="ansi_default",
+    variables={"ansi-background": "ansi_default", "ansi-foreground": "ansi_default"},
 )
 
 
@@ -58,27 +43,31 @@ class SwitchOn(App[tuple[Path, str]]):
     BINDINGS = (Binding("ctrl+c", "quit", priority=True),)
     CSS = """
     * {
-        scrollbar-color: $panel;
-        scrollbar-background: $background;
-        scrollbar-corner-color: $background;
+        scrollbar-color: ansi_default;
+        scrollbar-background: ansi_default;
+        scrollbar-corner-color: ansi_default;
     }
     Screen { padding: 1 2; }
     Label { text-wrap: nowrap; text-overflow: ellipsis; }
-    Input, Input:focus { border: none; height: 1; padding: 0; background: transparent; }
-    Input > .input--placeholder { color: $faint; }
+    Input, Input:focus { border: none; height: 1; padding: 0; background: ansi_default; }
+    Input > .input--cursor {
+        color: ansi_default;
+        background: ansi_default;
+        text-style: reverse;
+    }
+    Input > .input--placeholder { color: ansi_default; text-style: dim; }
     OptionList, OptionList:focus {
         border: none;
         padding: 0;
-        background: transparent;
-        background-tint: transparent;
+        background: ansi_default;
         text-wrap: nowrap;
         text-overflow: ellipsis;
         scrollbar-size-vertical: 1;
     }
     OptionList > .option-list--option-highlighted,
     OptionList:focus > .option-list--option-highlighted {
-        color: $foreground;
-        background: $panel;
+        color: ansi_default;
+        background: ansi_default;
         text-style: none;
     }
     .header { height: 1; padding: 0 1; }
@@ -92,22 +81,26 @@ class SwitchOn(App[tuple[Path, str]]):
         height: 11;
         margin-top: 1;
         padding: 0 1;
-        color: $muted;
-        border-top: solid $panel;
-        border-title-color: $foreground;
-        border-title-style: bold;
+        border-top: solid ansi_default;
+        border-title-color: ansi_default;
     }
     .-short #detail { height: 6; }
     .-tiny #detail { display: none; }
 
-    Log { height: 1fr; margin-top: 1; padding: 0 1; background: transparent; }
+    Log { height: 1fr; margin-top: 1; padding: 0 1; background: ansi_default; }
     #answer { margin-top: 1; padding: 0 1; }
 
-    ModalScreen { align: center middle; background: $background 70%; }
-    #dialog { width: 64; max-width: 100%; height: auto; padding: 1 3; background: $surface; }
+    ModalScreen { align: center middle; padding: 0; }
+    #dialog {
+        width: 64;
+        max-width: 100%;
+        height: auto;
+        padding: 1 2;
+        background: ansi_default;
+        border: solid ansi_default;
+    }
     #dialog Horizontal { height: 1; }
     #dialog OptionList { height: auto; max-height: 10; margin: 1 0; }
-    #dialog OptionList:blur > .option-list--option-highlighted { background: $surface; }
     #dialog Input { width: 1fr; }
     #dialog .keys { padding: 0; }
     """
@@ -118,7 +111,6 @@ class SwitchOn(App[tuple[Path, str]]):
         super().__init__()
         self.register_theme(THEME)
         self.theme = THEME.name
-        self.ansi_theme_dark = ANSI
         self.projects, self.typed_name, self.ask = projects, name, ask
 
     def get_default_screen(self) -> Screen:
@@ -167,16 +159,32 @@ class SwitchOn(App[tuple[Path, str]]):
         self.notify(message, severity="warning", markup=False)
 
 
+class Rows(OptionList):
+    """One line per option, with the selected one in reverse video."""
+
+    def render_line(self, y: int) -> Strip:
+        strip = super().render_line(y)
+        selected = self.scroll_offset.y + y == self.highlighted
+        if selected and (self.has_focus or not self.can_focus):
+            return Strip([Segment(strip.text, Style(reverse=True))])
+        return strip
+
+
 class ProjectScreen(Screen):
     """A screen with a current project, and the keys that act on it."""
 
     app: SwitchOn
     # Priority, because the filter keeps the focus and would take these keys.
     BINDINGS = (
-        Binding("ctrl+x", "stop", priority=True),
-        Binding("ctrl+r", "restart", priority=True),
-        Binding("ctrl+o", "open", priority=True),
+        Binding("ctrl+x", "act('stop')", priority=True),
+        Binding("ctrl+r", "act('restart')", priority=True),
+        Binding("ctrl+o", "act('open')", priority=True),
     )
+
+    def action_act(self, name: str) -> None:
+        # These keys skip the queue: let the filter take what was typed before them.
+        typing = self.focused or self
+        typing.call_later(self.call_next, getattr(self, f"action_{name}"))
 
     def current(self) -> Project | None:
         raise NotImplementedError
@@ -231,10 +239,10 @@ class ProjectScreen(Screen):
 class ProjectList(ProjectScreen):
     VERTICAL_BREAKPOINTS: ClassVar = [(0, "-tiny"), (16, "-short"), (34, "-tall")]
     BINDINGS = (
-        Binding("enter", "enter", priority=True),
-        Binding("ctrl+t", "run_here", priority=True),
-        Binding("ctrl+l", "log", priority=True),
-        Binding("tab", "change_command", priority=True),
+        Binding("enter", "act('enter')", priority=True),
+        Binding("ctrl+t", "act('run_here')", priority=True),
+        Binding("ctrl+l", "act('log')", priority=True),
+        Binding("tab", "act('change_command')", priority=True),
         Binding("escape", "app.quit", priority=True),
         Binding("up", "move('cursor_up')", priority=True),
         Binding("down", "move('cursor_down')", priority=True),
@@ -244,7 +252,7 @@ class ProjectList(ProjectScreen):
 
     def __init__(self, name: str, ask: Project | None) -> None:
         super().__init__()
-        self.typed_name, self.ask = name, ask
+        self.typed_name, self.ask, self.filter = name, ask, name
         # What is in each line of the list: a project, or None for a gap.
         self.lines: list[Project | None] = []
         self.rows: list[Content] = []
@@ -257,7 +265,7 @@ class ProjectList(ProjectScreen):
 
     def compose(self) -> ComposeResult:
         with Horizontal(classes="header"):
-            yield Label(id="name")
+            yield Label(Content.styled("switchon", "bold"))
             yield Input(
                 self.typed_name,
                 placeholder="type to filter",
@@ -265,7 +273,7 @@ class ProjectList(ProjectScreen):
                 id="filter",
             )
             yield Label(id="summary")
-        rows = OptionList(id="projects")
+        rows = Rows(id="projects")
         rows.can_focus = False
         yield rows
         yield Label(id="detail")
@@ -289,7 +297,8 @@ class ProjectList(ProjectScreen):
         self.show_projects(self.current())
 
     def show_projects(self, highlight: Project | None = None) -> None:
-        text = self.query_one(Input).value.casefold()
+        self.filter = self.query_one(Input).value
+        text = self.filter.casefold()
         projects = self.app.projects
         exact = (p for p in projects if p.name.casefold() == text)
         highlight = highlight or next(exact, None)
@@ -316,17 +325,7 @@ class ProjectList(ProjectScreen):
             options.highlighted = self.lines.index(highlight) if found else 0
 
         lit = sum(project.on for project in projects)
-        style = "bold $primary" if lit else "$faint"
-        self.put(
-            "#name",
-            Content.assemble(("switch ", "bold"), (f"{ON if lit else OFF} on", style)),
-        )
-        self.put(
-            "#summary",
-            Content.assemble(
-                (f"{lit} on", style), (f"  {len(projects)} projects", "$muted")
-            ),
-        )
+        self.put("#summary", f"{lit} on  {len(projects)} projects")
         self.show_current()
 
     def show_current(self) -> None:
@@ -337,21 +336,19 @@ class ProjectList(ProjectScreen):
             self.put("#detail", "No project matches.")
             self.put(".keys", keys("esc quit"))
             return
-        folder = (f" {config.tilde(project.path)}", "not bold $faint")
-        title = Content.assemble(project.name, " ", folder)
+        folder = (f"  {config.tilde(project.path)}", "dim")
+        title = Content.assemble((project.name, "bold"), folder)
         self.query_one("#detail").border_title = title
         self.put("#detail", self.detail(project))
         if project.holder:
-            actions = ["enter logs", "ctrl+x stop", "ctrl+r restart"]
+            actions = ["enter logs", "^x stop", "^r restart"]
         elif project.on:
             actions = ["enter run a copy", "tab command"]
         else:
-            actions = ["enter turn on", "ctrl+t run here", "tab command"]
+            actions = ["enter turn on", "^t run here", "tab command"]
             if logs.path(project.path).exists():
-                actions.append("ctrl+l log")
-        if project.ports:
-            actions.append("ctrl+o open")
-        self.put(".keys", keys(*actions, "esc quit"))
+                actions.append("^l log")
+        self.put(".keys", keys(*actions, *port_actions(project), "esc quit"))
 
     def detail(self, project: Project) -> Content:
         room = max(1, self.query_one("#detail").content_size.height)
@@ -366,32 +363,33 @@ class ProjectList(ProjectScreen):
             lines = project.options[:room]
         else:
             lines = ["No command found. Press tab to type one."]
-        return Content("\n".join(lines))
+        return Content.styled("\n".join(lines), "dim")
 
     def row(self, project: Project) -> Content:
-        switch, name, command = (f"{OFF} ", "$faint"), "", "$muted"
-        state_style = "$muted"
+        light, name, state_style, text_style = "  ", "", "", "dim"
         if project.on:
-            switch, name, state_style = (f"{ON} ", "$primary"), "bold", "$primary"
+            light, name, state_style = "● ", "bold", "$primary"
         elif project.exit_code:
-            switch, state_style = (f"{OFF} ", "$error"), "$error"
+            state_style = "$error"
         if project.command:
             text = " ".join(project.command.split())
         elif project.options:
             text = f"choose one ({len(project.options)})"
         else:
-            text, name, command = "no command", "$faint", "$faint"
+            text, name = "no command", "dim"
         return Content.assemble(
             " ",
-            switch,
+            (light, "$primary"),
             (fit(self.labels[project.path], self.name_width), name),
             "  ",
             (fit(state(project), STATE_WIDTH), state_style),
             "  ",
-            (text, command),
+            (text, text_style),
         )
 
     def current(self) -> Project | None:
+        if self.query_one(Input).value != self.filter:
+            self.show_projects()
         index = self.query_one("#projects", OptionList).highlighted
         return None if index is None else self.lines[index]
 
@@ -480,7 +478,7 @@ class ProjectLog(ProjectScreen):
             yield Label(
                 Content.assemble(
                     (self.project.name, "bold"),
-                    (f"  {self.project.command or ''}", "$muted"),
+                    (f"  {self.project.command or ''}", "dim"),
                 )
             )
             yield Label(id="state", classes="end")
@@ -516,18 +514,16 @@ class ProjectLog(ProjectScreen):
             log.write(text, scroll_end=log.is_vertical_scroll_end)
 
     def show_state(self) -> None:
-        switch = (f"{ON} ", "$primary") if self.project.on else (f"{OFF} ", "$faint")
-        self.put("#state", Content.assemble(switch, state(self.project) or "off"))
+        style = "$primary" if self.project.on else "dim"
+        self.put("#state", Content.styled(state(self.project) or "off", style))
         answer = self.query_one("#answer")
         if answer.display != bool(self.project.holder):
             answer.display = bool(self.project.holder)
             answer.focus()
-        actions = ["ctrl+r turn on"]
+        actions = ["^r turn on"]
         if self.project.on:
-            actions = ["ctrl+x stop", "ctrl+r restart"]
-        if self.project.ports:
-            actions.append("ctrl+o open")
-        self.put(".keys", keys(*actions, "esc back"))
+            actions = ["^x stop", "^r restart"]
+        self.put(".keys", keys(*actions, *port_actions(self.project), "esc back"))
 
 
 class ChooseCommand(ModalScreen[str]):
@@ -542,11 +538,11 @@ class ChooseCommand(ModalScreen[str]):
         with Vertical(id="dialog"):
             yield from title(f"Command for {self.project.name}")
             if options:
-                rows = OptionList(*options, markup=False)
+                rows = Rows(*options, markup=False)
                 rows.highlighted = options.index(command) if command in options else 0
                 yield rows
             with Horizontal():
-                yield Label(Content.styled("> ", "$muted"))
+                yield Label(Content.styled("> ", "dim"))
                 yield Input(
                     command if command and command not in options else "",
                     placeholder="or type a command" if options else "type a command",
@@ -579,7 +575,11 @@ class ConfirmCopy(ModalScreen[bool]):
 def title(text: str) -> ComposeResult:
     with Horizontal():
         yield Label(Content.styled(text, "bold"))
-        yield Label(Content.styled("esc", "$muted"), classes="end")
+        yield Label(Content.styled("esc", "dim"), classes="end")
+
+
+def port_actions(project: Project) -> list[str]:
+    return ["^o open"] if project.ports else []
 
 
 def keys(*actions: str) -> Content:
@@ -587,15 +587,16 @@ def keys(*actions: str) -> Content:
     parts = []
     for action in actions:
         key, _, does = action.partition(" ")
-        parts += [(key, "$foreground"), (f" {does}   ", "$muted")]
+        parts += [(key, "bold"), (f" {does}   ", "dim")]
     return Content.assemble(*parts)
 
 
 def state(project: Project) -> str:
     if not project.on:
         return "" if project.exit_code is None else f"exited {project.exit_code}"
-    where = " ".join(f":{port}" for port in project.ports) or "running"
-    return f"{where} {project.ending}".rstrip()
+    ports = " ".join(f":{port}" for port in project.ports)
+    word = project.ending or ("" if ports else "running")
+    return f"{word} {ports}".strip()
 
 
 def fit(text: str, width: int) -> str:

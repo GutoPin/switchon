@@ -60,10 +60,10 @@ def test_rows(board, make, serve):
 
     async def session(app, pilot):
         assert rows(app) == [
-            f"━● shop :{port} make dev",
-            "○━ blog cargo run",
-            "○━ vault choose one (2)",
-            "○━ api no command",
+            f"● shop :{port} make dev",
+            "blog cargo run",
+            "vault choose one (2)",
+            "api no command",
         ]
 
     board(session)
@@ -72,7 +72,9 @@ def test_rows(board, make, serve):
 def test_filter_and_run_here(board, home):
     async def session(app, pilot):
         await pilot.press("H", "o")
-        assert rows(app) == ["○━ shop make"]
+        assert rows(app) == ["shop make"]
+        (row,) = app.screen.query_one(OptionList).render_line(0)
+        assert row.style.reverse
         await pilot.press("ctrl+t")
 
     assert board(session, blog="ls", shop="make") == (home / "dev/shop", "make")
@@ -106,9 +108,9 @@ def test_asks_before_a_second_copy(board, make, serve):
 def test_turn_on_and_stop(board):
     async def session(app, pilot):
         await pilot.press("enter")
-        await until(pilot, lambda: rows(app)[0].startswith("━● shop :"))
+        await until(pilot, lambda: rows(app)[0].startswith("● shop :"))
         await pilot.press("ctrl+x")
-        await until(pilot, lambda: rows(app)[0].startswith("○━ shop"))
+        await until(pilot, lambda: rows(app)[0].startswith("shop"))
 
     board(session, shop=python(SERVER))
 
