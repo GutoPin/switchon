@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from rich.cells import cell_len, set_cell_size
+from rich.highlighter import ReprHighlighter
 from rich.segment import Segment
 from rich.style import Style
 from textual.app import App, ComposeResult
@@ -24,11 +25,13 @@ from switchon.detect import Project
 NAME_WIDTH = 28
 STATE_WIDTH = 14
 
-# The terminal's own colors, whatever they are.
+# Named colors only, so the terminal's theme decides how they look.
 THEME = Theme(
     name="switchon",
     ansi=True,
     primary="ansi_green",
+    secondary="ansi_cyan",
+    warning="ansi_yellow",
     error="ansi_red",
     foreground="ansi_default",
     background="ansi_default",
@@ -72,7 +75,7 @@ class SwitchOn(App[tuple[Path, str]]):
     }
     .header { height: 1; padding: 0 1; }
     .end { width: 1fr; text-align: right; }
-    .keys { margin-top: 1; padding: 0 1; }
+    .keys { width: 1fr; margin-top: 1; padding: 0 1; }
 
     #filter { width: 1fr; margin: 0 3; }
     #projects { height: 1fr; margin-top: 1; }
@@ -166,7 +169,8 @@ class Rows(OptionList):
         strip = super().render_line(y)
         selected = self.scroll_offset.y + y == self.highlighted
         if selected and (self.has_focus or not self.can_focus):
-            return Strip([Segment(strip.text, Style(reverse=True))])
+            light = next((s.style.color for s in strip if s.text.strip()), None)
+            return Strip([Segment(strip.text, Style(color=light, reverse=True))])
         return strip
 
 
@@ -183,7 +187,7 @@ class ProjectScreen(Screen):
     )
 
     def action_act(self, name: str) -> None:
-        # These keys skip the queue: let the filter take what was typed before them.
+        # Priority keys overtake text still on its way to the filter, so wait for it.
         typing = self.focused or self
         typing.call_later(self.call_next, getattr(self, f"action_{name}"))
 
@@ -219,9 +223,17 @@ class ProjectScreen(Screen):
         else:
             self.app.turn_on(project)
 
-    def action_open(self) -> None:
+    def listening(self) -> Project | None:
+        """The current project, once it has a port."""
+        self.app.look()  # it may have opened it a moment ago
         project = self.current()
-        if not project or not project.ports:
+        if project and project.on and not project.ports:
+            self.app.say(f"{project.name} has not opened a port yet")
+        return project if project and project.ports else None
+
+    def action_open(self) -> None:
+        project = self.listening()
+        if not project:
             return
         port = project.ports[0]
         browser = "explorer.exe" if os.environ.get("WSL_DISTRO_NAME") else "xdg-open"
@@ -238,8 +250,8 @@ class ProjectScreen(Screen):
             self.app.say(f"could not open a browser: {browser} is not installed")
 
     def action_share(self) -> None:
-        project = self.current()
-        if not project or not project.ports or not self.is_ours(project):
+        project = self.listening()
+        if not project or not self.is_ours(project):
             return
 
         def share(port: int | None) -> None:
@@ -248,7 +260,7 @@ class ProjectScreen(Screen):
             try:
                 running.share(project, port)
                 if running.ask_firewall():
-                    self.app.say("Windows will ask to let your network in, only once")
+                    self.app.say("Windows will ask for permission to open the firewall")
             except OSError as error:
                 self.app.say(f"could not share {project.name}: {error}")
             self.app.look()
@@ -290,7 +302,7 @@ class ProjectList(ProjectScreen):
 
     def compose(self) -> ComposeResult:
         with Horizontal(classes="header"):
-            yield Label(Content.styled("switchon", "bold"))
+            yield Label(Content.styled("switchon", "bold $primary"))
             yield Input(
                 self.typed_name,
                 placeholder="type to filter",
@@ -350,7 +362,8 @@ class ProjectList(ProjectScreen):
             options.highlighted = self.lines.index(highlight) if found else 0
 
         lit = sum(project.on for project in projects)
-        self.put("#summary", f"{lit} on  {len(projects)} projects")
+        count = (f"{lit} on", "$primary" if lit else "dim")
+        self.put("#summary", Content.assemble(count, f"  {len(projects)} projects"))
         self.show_current()
 
     def show_current(self) -> None:
@@ -362,7 +375,7 @@ class ProjectList(ProjectScreen):
             self.put(".keys", keys("esc quit"))
             return
         folder = (f"  {config.tilde(project.path)}", "dim")
-        title = Content.assemble((project.name, "bold"), folder)
+        title = Content.assemble((project.name, f"bold {color(project)}"), folder)
         self.query_one("#detail").border_title = title
         self.put("#detail", self.detail(project))
         if project.holder:
@@ -388,32 +401,28 @@ class ProjectList(ProjectScreen):
             lines = project.options[:room]
         else:
             lines = ["No command found. Press tab to type one."]
-        text = Content.styled("\n".join(lines[-room:]), "dim")
-        if not project.url:
-            return text
-        url = Content.styled(f"On your network at {project.url}\n", "$primary")
-        return url + Content.styled("\n".join(lines[1 - room :]), "dim")
+        if project.url:
+            lines = [f"On your network at {project.url}", *lines[1 - room :]]
+        text = ReprHighlighter()("\n".join(lines))
+        return Content.from_rich_text(text, console=self.app.console)
 
     def row(self, project: Project) -> Content:
-        light, name, state_style, text_style = "  ", "", "", "dim"
-        if project.on:
-            light, name, state_style = "● ", "bold", "$primary"
-        elif project.exit_code:
-            state_style = "$error"
+        light = "● " if project.on else "× " if project.exit_code else "○ "
+        name = "bold" if project.on else ""
         if project.command:
             text = " ".join(project.command.split())
         elif project.options:
             text = f"choose one ({len(project.options)})"
         else:
-            text, name = "no command", "dim"
+            light, text, name = "  ", "no command", "dim"
         return Content.assemble(
             " ",
-            (light, "$primary"),
+            (light, color(project)),
             (fit(self.labels[project.path], self.name_width), name),
             "  ",
-            (fit(state(project), STATE_WIDTH), state_style),
+            (fit(state(project), STATE_WIDTH), color(project)),
             "  ",
-            (text, text_style),
+            (text, "dim"),
         )
 
     def current(self) -> Project | None:
@@ -543,9 +552,8 @@ class ProjectLog(ProjectScreen):
             log.write(text, scroll_end=log.is_vertical_scroll_end)
 
     def show_state(self) -> None:
-        style = "$primary" if self.project.on else "dim"
         status = f"{state(self.project) or 'off'}  {self.project.url}".rstrip()
-        self.put("#state", Content.styled(status, style))
+        self.put("#state", Content.styled(status, color(self.project)))
         answer = self.query_one("#answer")
         if answer.display != bool(self.project.holder):
             answer.display = bool(self.project.holder)
@@ -615,7 +623,7 @@ class ConfirmCopy(ModalScreen[bool]):
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog"):
             yield from title(f"{self.project.name} is already on")
-            yield Label(Content.styled(state(self.project), "$primary"))
+            yield Label(Content.styled(state(self.project), color(self.project)))
             yield Label(keys("y run another copy"), classes="keys")
 
 
@@ -638,7 +646,7 @@ def keys(*actions: str) -> Content:
     parts = []
     for action in actions:
         key, _, does = action.partition(" ")
-        parts += [(key, "bold"), (f" {does}   ", "dim")]
+        parts += [(key, "$secondary"), (f" {does}   ", "dim")]
     return Content.assemble(*parts)
 
 
@@ -648,6 +656,13 @@ def state(project: Project) -> str:
     ports = " ".join(f":{port}" for port in project.ports)
     word = project.ending or ("shared" if project.url else "" if ports else "running")
     return f"{word} {ports}".strip()
+
+
+def color(project: Project) -> str:
+    """Green with a port, yellow without one or stopping, red if it failed."""
+    if project.on:
+        return "$primary" if project.ports and not project.ending else "$warning"
+    return "$error" if project.exit_code else "dim"
 
 
 def fit(text: str, width: int) -> str:

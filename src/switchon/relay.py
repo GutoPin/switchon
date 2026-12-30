@@ -1,4 +1,4 @@
-"""Lets the network in to one port that only this computer can reach.
+"""Forwards connections from the network to a local port.
 
 Runs apart from the list, as "python -m switchon.relay <socket> <port> <pid>", and
 ends when that process does.

@@ -27,6 +27,8 @@ To get the latest version, run `switchon update`.
 
 Type to filter the list. The panel below it shows the last lines printed by the selected project.
 
+Green means on, with its port. Yellow is running without a port, or stopping. Red is a command that failed. The colors are the ones in your terminal theme.
+
 | Key | What it does |
 | --- | --- |
 | `enter` | Turn the project on. If it is already on, open its log |
@@ -45,15 +47,15 @@ If a command asks something, open its log, type the answer and press enter. Menu
 
 ## Sharing
 
-`ctrl+s` gives you an address like `http://192.168.1.20:4700` that other devices on the same Wi-Fi can open, even if the dev server only listens on localhost. Live reload works too. It lasts until you press `ctrl+s` again, or stop or restart the project.
+`ctrl+s` gives you an address like `http://192.168.1.20:4700` that other devices on the same Wi-Fi can open, even if the dev server only listens on localhost. Live reload and https work too. It lasts until you press `ctrl+s` again, or stop or restart the project. You can only share projects you turned on from the list.
 
-Anyone on that network can open it, so think twice on public Wi-Fi.
+Anyone on that network can open it, so avoid it on public Wi-Fi.
 
 It always uses a port from 4700 to 4709. If you have a firewall, let those in.
 
 On WSL you need [mirrored networking](https://learn.microsoft.com/windows/wsl/networking#mirrored-mode-networking), which is `networkingMode=mirrored` under `[wsl2]` in `.wslconfig`. The first time you share something, Windows asks for administrator permission to add a firewall rule. The rule is called `switchon` and lets devices on your local network reach those ten ports. The Windows machine itself cannot open the shared address by default, so use `localhost` there.
 
-If the page loads but its data does not, it is probably calling `localhost`, which on a phone is the phone. Django also needs the address in `ALLOWED_HOSTS`.
+If the page loads but its data does not, it probably calls `localhost`, which points to the phone itself. Django also needs the address in `ALLOWED_HOSTS`.
 
 ## How it finds the command
 

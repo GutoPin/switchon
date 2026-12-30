@@ -23,7 +23,7 @@ from switchon.detect import Project
 
 PROC = Path("/proc")
 LISTENING = "0A"
-# Always the same few, so that a firewall has to let in these and no others.
+# A fixed range, so that one firewall rule is enough.
 SHARED_PORTS = range(4700, 4710)
 # Run apart from the project's folder (-I), where a file could replace a module.
 HOLDER = """
@@ -65,6 +65,9 @@ def update(projects: list[Project]) -> None:
             project = ours or _project_at(_link(PROC / str(pid) / "cwd"), by_folder)
             if project:
                 project.ports = sorted({*project.ports, *listening})
+    for project in projects:
+        if not project.holder:
+            project.url = ""  # the relay can outlive it by a second
 
 
 def start(project: Project) -> None:
@@ -146,7 +149,7 @@ def unshare(project: Project) -> None:
 
 
 def ask_firewall() -> bool:
-    """On WSL, have Windows ask to let the network in, unless it already does."""
+    """On WSL, ask Windows for a firewall rule if there is none. True if it asked."""
     if not os.environ.get("WSL_DISTRO_NAME"):
         return False
     rule = (
@@ -189,7 +192,7 @@ def scheme(port: int) -> str:
 
 
 def network_address() -> str:
-    """The address other devices on the network know this computer by."""
+    """This computer's address on the local network."""
     if os.environ.get("WSL_DISTRO_NAME"):
         ask = ["bash", "-c", "wslinfo --networking-mode"]
         mode = subprocess.run(ask, capture_output=True, text=True, check=False)

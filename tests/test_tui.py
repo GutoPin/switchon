@@ -6,7 +6,7 @@ from conftest import SERVER, python
 from textual.widgets import Input, Log, OptionList
 
 from switchon import config, running
-from switchon.detect import find_projects
+from switchon.detect import Project, find_projects
 from switchon.tui import SwitchOn
 
 GO = {"go.mod": "", "cmd/api/main.go": "", "cmd/worker/main.go": ""}
@@ -61,8 +61,8 @@ def test_rows(board, make, serve):
     async def session(app, pilot):
         assert rows(app) == [
             f"● shop :{port} make dev",
-            "blog cargo run",
-            "vault choose one (2)",
+            "○ blog cargo run",
+            "○ vault choose one (2)",
             "api no command",
         ]
 
@@ -72,7 +72,7 @@ def test_rows(board, make, serve):
 def test_filter_and_run_here(board, home):
     async def session(app, pilot):
         await pilot.press("H", "o")
-        assert rows(app) == ["shop make"]
+        assert rows(app) == ["○ shop make"]
         (row,) = app.screen.query_one(OptionList).render_line(0)
         assert row.style.reverse
         await pilot.press("ctrl+t")
@@ -110,7 +110,7 @@ def test_turn_on_and_stop(board):
         await pilot.press("enter")
         await until(pilot, lambda: rows(app)[0].startswith("● shop :"))
         await pilot.press("ctrl+x")
-        await until(pilot, lambda: rows(app)[0].startswith("shop"))
+        await until(pilot, lambda: rows(app)[0].startswith("○ shop"))
 
     board(session, shop=python(SERVER))
 
@@ -118,7 +118,7 @@ def test_turn_on_and_stop(board):
 def test_a_failed_command_keeps_its_log(board):
     async def session(app, pilot):
         await pilot.press("enter")
-        await until(pilot, lambda: "exited 3" in rows(app)[0])
+        await until(pilot, lambda: rows(app)[0].startswith("× shop exited 3"))
         await pilot.press("ctrl+l")
         await until(pilot, lambda: "port taken" in log_text(app))
 
@@ -154,7 +154,10 @@ def test_share(board, monkeypatch):
     async def session(app, pilot):
         shop = app.projects[0]
         await pilot.press("enter")
-        await until(pilot, lambda: len(shop.ports) == 2)
+        # As if the once-a-second refresh had not seen the ports yet.
+        other = Project(shop.path, [], None)
+        await until(pilot, lambda: running.update([other]) or len(other.ports) == 2)
+        shop.ports = []
         await pilot.press("ctrl+s", "enter")
         await until(pilot, lambda: shop.url)
         await until(pilot, lambda: "shared" in rows(app)[0])
