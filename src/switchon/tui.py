@@ -223,11 +223,12 @@ class ProjectScreen(Screen):
         project = self.current()
         if not project or not project.ports:
             return
+        port = project.ports[0]
         browser = "explorer.exe" if os.environ.get("WSL_DISTRO_NAME") else "xdg-open"
         try:
             # Not waited on: explorer.exe exits with 1 even when it opened the page.
             subprocess.Popen(
-                [browser, f"http://localhost:{project.ports[0]}"],
+                [browser, f"{running.scheme(port)}://localhost:{port}"],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -246,6 +247,8 @@ class ProjectScreen(Screen):
                 return
             try:
                 running.share(project, port)
+                if running.ask_firewall():
+                    self.app.say("Windows will ask to let your network in, only once")
             except OSError as error:
                 self.app.say(f"could not share {project.name}: {error}")
             self.app.look()

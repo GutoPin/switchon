@@ -106,6 +106,41 @@ def test_share(turn_on, monkeypatch):
     wait_until(lambda: not is_on(project) and not project.url)
 
 
+def test_https(turn_on, tmp_path):
+    cert = f"openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=x -out {tmp_path}/c"
+    server = (
+        "import http.server, ssl; tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);"
+        f"tls.load_cert_chain('{tmp_path}/c', '{tmp_path}/k');"
+        "web = http.server.HTTPServer(('127.0.0.1', 0), None);"
+        "web.socket = tls.wrap_socket(web.socket, server_side=True);"
+        "web.serve_forever()"
+    )
+    project = turn_on(f"{cert} -keyout {tmp_path}/k; exec {python(server)}")
+    wait_until(lambda: is_on(project) and project.ports)
+    assert running.scheme(project.ports[0]) == "https"
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_windows_is_asked_once_to_let_the_network_in(tmp_path, monkeypatch, allowed):
+    asked = tmp_path / "asked"
+    for name, does in (
+        ("netsh.exe", f"exit {0 if allowed else 1}"),
+        ("powershell.exe", f'echo "$*" > {asked}.part; mv {asked}.part {asked}'),
+    ):
+        fake = tmp_path / name
+        fake.write_text(f"#!/bin/sh\n{does}\n")
+        fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    assert not running.ask_firewall()
+
+    monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
+    assert running.ask_firewall() != allowed
+    if not allowed:
+        wait_until(asked.exists)
+        assert "-Verb RunAs" in asked.read_text()
+        assert "-LocalPort 4700-4709 -RemoteAddress LocalSubnet" in asked.read_text()
+
+
 @pytest.mark.parametrize(
     ("command", "missing"),
     [

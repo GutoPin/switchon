@@ -13,6 +13,7 @@ import os
 import re
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 from pathlib import Path
@@ -125,7 +126,7 @@ def share(project: Project, port: int) -> None:
     else:
         raise OSError(f"ports {SHARED_PORTS[0]} to {SHARED_PORTS[-1]} are taken")
     with server, _url_file(project).open("w") as output:
-        output.write(f"http://{address}:{shared}")
+        output.write(f"{scheme(port)}://{address}:{shared}")
         output.flush()
         args = (server.fileno(), port, project.holder)
         subprocess.Popen(
@@ -142,6 +143,49 @@ def share(project: Project, port: int) -> None:
 def unshare(project: Project) -> None:
     with contextlib.suppress(ProcessLookupError):
         os.kill(project.relay, signal.SIGTERM)
+
+
+def ask_firewall() -> bool:
+    """On WSL, have Windows ask to let the network in, unless it already does."""
+    if not os.environ.get("WSL_DISTRO_NAME"):
+        return False
+    rule = (
+        "New-NetFirewallRule -DisplayName switchon -Direction Inbound -Protocol TCP "
+        f"-LocalPort {SHARED_PORTS[0]}-{SHARED_PORTS[-1]} -RemoteAddress LocalSubnet "
+        "-Action Allow"
+    )
+    as_admin = (
+        "Start-Process powershell -Verb RunAs -WindowStyle Hidden "
+        f"-ArgumentList '-NoProfile -Command {rule}'"
+    )
+    quiet = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    find = ["netsh.exe", "advfirewall", "firewall", "show", "rule", "name=switchon"]
+    try:
+        if subprocess.run(find, check=False, **quiet).returncode == 0:
+            return False
+        ask = ["powershell.exe", "-NoProfile", "-Command", as_admin]
+        subprocess.Popen(ask, start_new_session=True, **quiet)
+    except OSError:  # Windows programs are not reachable from this WSL
+        return False
+    return True
+
+
+def scheme(port: int) -> str:
+    """Whether a local port speaks http or https."""
+    tls = ssl.create_default_context()
+    tls.check_hostname, tls.verify_mode = False, ssl.CERT_NONE
+    for host in ("127.0.0.1", "::1"):
+        with (
+            contextlib.suppress(OSError),
+            socket.create_connection((host, port), timeout=1) as plain,
+            tls.wrap_socket(plain),
+        ):
+            return "https"
+    return "http"
 
 
 def network_address() -> str:

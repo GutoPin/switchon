@@ -49,16 +49,9 @@ If a command asks something, open its log, type the answer and press enter. Menu
 
 Anyone on that network can open it, so think twice on public Wi-Fi.
 
-It always uses a port from 4700 to 4709. If you have a firewall, let those in. On WSL you need two things:
+It always uses a port from 4700 to 4709. If you have a firewall, let those in.
 
-1. [Mirrored networking](https://learn.microsoft.com/windows/wsl/networking#mirrored-mode-networking), which is `networkingMode=mirrored` under `[wsl2]` in `.wslconfig`.
-2. This rule, once, in PowerShell as administrator:
-
-   ```powershell
-   New-NetFirewallRule -DisplayName switchon -Direction Inbound -Protocol TCP -LocalPort 4700-4709 -RemoteAddress LocalSubnet -Action Allow
-   ```
-
-The Windows machine itself cannot open that address by default. Use `localhost` there.
+On WSL you need [mirrored networking](https://learn.microsoft.com/windows/wsl/networking#mirrored-mode-networking), which is `networkingMode=mirrored` under `[wsl2]` in `.wslconfig`. The first time you share something, Windows asks for administrator permission to add a firewall rule. The rule is called `switchon` and lets devices on your local network reach those ten ports. The Windows machine itself cannot open the shared address by default, so use `localhost` there.
 
 If the page loads but its data does not, it is probably calling `localhost`, which on a phone is the phone. Django also needs the address in `ALLOWED_HOSTS`.
 

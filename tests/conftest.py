@@ -25,6 +25,8 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    # On WSL, sharing would ask to change the firewall of whoever runs the tests.
+    monkeypatch.delenv("WSL_DISTRO_NAME", raising=False)
     yield home
     # Kill what the test left on.
     for output in Path("/proc").glob("[0-9]*/fd/1"):
