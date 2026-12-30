@@ -20,6 +20,7 @@ in the list, type to filter:
   ctrl+x   stop it; again to force it
   ctrl+r   restart it
   ctrl+o   open it in the browser
+  ctrl+s   share it with your network; again to stop sharing
   ctrl+t   leave the list and run it in this terminal
   tab      change its command
   esc      quit; what you turned on stays on

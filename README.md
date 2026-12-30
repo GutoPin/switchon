@@ -4,7 +4,7 @@
 
 Turn your local projects on and off from one terminal screen.
 
-![Turning on two projects, answering a question from one and stopping the other](assets/demo.gif)
+![Turning on two projects, sharing one with the network, answering a question from the other](assets/demo.gif)
 
 In a folder full of projects, one starts with `npm run dev`, the next with `cargo run`, and another needs a `cd web` first. switchon reads the files in each folder, works out the command and puts them all in a list. Press enter to turn one on.
 
@@ -33,6 +33,7 @@ Type to filter the list. The panel below it shows the last lines printed by the 
 | `ctrl+x` | Stop it. Press it again to kill it |
 | `ctrl+r` | Restart it |
 | `ctrl+o` | Open it in the browser |
+| `ctrl+s` | Share it with your network. Press it again to stop sharing |
 | `ctrl+l` | See the log of the last run, even if it failed |
 | `ctrl+t` | Leave the list and run it in this terminal |
 | `tab` | Change its command |
@@ -41,6 +42,25 @@ Type to filter the list. The panel below it shows the last lines printed by the 
 If a command asks something, open its log, type the answer and press enter. Menus that use the arrow keys do not work there, so run those with `ctrl+t`.
 
 `switchon shop` skips the list and runs that project in the current terminal. Part of the name is enough.
+
+## Sharing
+
+`ctrl+s` gives you an address like `http://192.168.1.20:4700` that other devices on the same Wi-Fi can open, even if the dev server only listens on localhost. Live reload works too. It lasts until you press `ctrl+s` again, or stop or restart the project.
+
+Anyone on that network can open it, so think twice on public Wi-Fi.
+
+It always uses a port from 4700 to 4709. If you have a firewall, let those in. On WSL you need two things:
+
+1. [Mirrored networking](https://learn.microsoft.com/windows/wsl/networking#mirrored-mode-networking), which is `networkingMode=mirrored` under `[wsl2]` in `.wslconfig`.
+2. This rule, once, in PowerShell as administrator:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName switchon -Direction Inbound -Protocol TCP -LocalPort 4700-4709 -RemoteAddress LocalSubnet -Action Allow
+   ```
+
+The Windows machine itself cannot open that address by default. Use `localhost` there.
+
+If the page loads but its data does not, it is probably calling `localhost`, which on a phone is the phone. Django also needs the address in `ALLOWED_HOSTS`.
 
 ## How it finds the command
 

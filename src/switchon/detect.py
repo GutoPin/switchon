@@ -32,6 +32,8 @@ class Project:
     # Only for projects turned on from the list:
     holder: int | None = None  # the process that keeps its terminal and its log
     groups: set[int] = field(default_factory=set)
+    url: str = ""  # where the network finds it, while it is shared
+    relay: int | None = None  # the process that shares it
     child: Popen | None = None
     ending: str = ""  # "stopping" or "restarting", until it is off
     exit_code: int | None = None

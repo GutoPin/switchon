@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.request
 
 import pytest
 from conftest import python, wait_until
@@ -79,6 +80,30 @@ def test_a_project_outlives_the_process_that_started_it(make):
     project = Project(folder, [], None)
     assert is_on(project)
     assert output(project) == ""
+
+
+def test_share(turn_on, monkeypatch):
+    monkeypatch.setattr(running, "network_address", lambda: "127.0.0.1")
+    page = "echo hello > index.html; exec python3 -m http.server -b 127.0.0.1 0"
+    project = turn_on(page)
+    wait_until(lambda: is_on(project) and project.ports)
+    ports = project.ports
+
+    def get() -> bytes:
+        return urllib.request.urlopen(project.url, timeout=5).read()
+
+    running.share(project, ports[0])
+    wait_until(lambda: is_on(project) and project.url)
+    assert get() == b"hello\n"
+    assert project.ports == ports
+
+    running.unshare(project)
+    wait_until(lambda: is_on(project) and not project.url)
+
+    running.share(project, ports[0])
+    wait_until(lambda: is_on(project) and project.url)
+    running.stop(project)
+    wait_until(lambda: not is_on(project) and not project.url)
 
 
 @pytest.mark.parametrize(

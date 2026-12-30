@@ -179,6 +179,7 @@ class ProjectScreen(Screen):
         Binding("ctrl+x", "act('stop')", priority=True),
         Binding("ctrl+r", "act('restart')", priority=True),
         Binding("ctrl+o", "act('open')", priority=True),
+        Binding("ctrl+s", "act('share')", priority=True),
     )
 
     def action_act(self, name: str) -> None:
@@ -234,6 +235,27 @@ class ProjectScreen(Screen):
             )
         except OSError:
             self.app.say(f"could not open a browser: {browser} is not installed")
+
+    def action_share(self) -> None:
+        project = self.current()
+        if not project or not project.ports or not self.is_ours(project):
+            return
+
+        def share(port: int | None) -> None:
+            if not port:
+                return
+            try:
+                running.share(project, port)
+            except OSError as error:
+                self.app.say(f"could not share {project.name}: {error}")
+            self.app.look()
+
+        if project.url:
+            running.unshare(project)
+        elif len(project.ports) == 1:
+            share(project.ports[0])
+        else:
+            self.app.push_screen(ChoosePort(project), share)
 
 
 class ProjectList(ProjectScreen):
@@ -363,7 +385,11 @@ class ProjectList(ProjectScreen):
             lines = project.options[:room]
         else:
             lines = ["No command found. Press tab to type one."]
-        return Content.styled("\n".join(lines), "dim")
+        text = Content.styled("\n".join(lines[-room:]), "dim")
+        if not project.url:
+            return text
+        url = Content.styled(f"On your network at {project.url}\n", "$primary")
+        return url + Content.styled("\n".join(lines[1 - room :]), "dim")
 
     def row(self, project: Project) -> Content:
         light, name, state_style, text_style = "  ", "", "", "dim"
@@ -515,7 +541,8 @@ class ProjectLog(ProjectScreen):
 
     def show_state(self) -> None:
         style = "$primary" if self.project.on else "dim"
-        self.put("#state", Content.styled(state(self.project) or "off", style))
+        status = f"{state(self.project) or 'off'}  {self.project.url}".rstrip()
+        self.put("#state", Content.styled(status, style))
         answer = self.query_one("#answer")
         if answer.display != bool(self.project.holder):
             answer.display = bool(self.project.holder)
@@ -558,6 +585,23 @@ class ChooseCommand(ModalScreen[str]):
             self.dismiss(command)
 
 
+class ChoosePort(ModalScreen[int]):
+    BINDINGS = (Binding("escape", "dismiss"),)
+
+    def __init__(self, project: Project) -> None:
+        super().__init__()
+        self.project = project
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog"):
+            yield from title(f"Port of {self.project.name} to share")
+            yield Rows(*(f":{port}" for port in self.project.ports))
+            yield Label(keys("enter share"), classes="keys")
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        self.dismiss(self.project.ports[event.option_index])
+
+
 class ConfirmCopy(ModalScreen[bool]):
     BINDINGS = (Binding("y", "dismiss(True)"), Binding("escape,n", "dismiss(False)"))
 
@@ -579,7 +623,11 @@ def title(text: str) -> ComposeResult:
 
 
 def port_actions(project: Project) -> list[str]:
-    return ["^o open"] if project.ports else []
+    if not project.ports:
+        return []
+    if not project.holder:
+        return ["^o open"]
+    return ["^o open", "^s unshare" if project.url else "^s share"]
 
 
 def keys(*actions: str) -> Content:
@@ -595,7 +643,7 @@ def state(project: Project) -> str:
     if not project.on:
         return "" if project.exit_code is None else f"exited {project.exit_code}"
     ports = " ".join(f":{port}" for port in project.ports)
-    word = project.ending or ("" if ports else "running")
+    word = project.ending or ("shared" if project.url else "" if ports else "running")
     return f"{word} {ports}".strip()
 
 

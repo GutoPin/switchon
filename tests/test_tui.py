@@ -146,3 +146,21 @@ def test_answer_from_the_log(board):
         assert app.screen.query_one(Input).value == ""
 
     board(session, shop="read -p 'Continue? ' it; echo said $it; sleep 60")
+
+
+def test_share(board, monkeypatch):
+    monkeypatch.setattr(running, "network_address", lambda: "127.0.0.1")
+
+    async def session(app, pilot):
+        shop = app.projects[0]
+        await pilot.press("enter")
+        await until(pilot, lambda: len(shop.ports) == 2)
+        await pilot.press("ctrl+s", "enter")
+        await until(pilot, lambda: shop.url)
+        await until(pilot, lambda: "shared" in rows(app)[0])
+        assert shop.url in str(app.screen.query_one("#detail").content)
+        await pilot.press("ctrl+s")
+        await until(pilot, lambda: not shop.url)
+
+    two = "[socket.create_server(('127.0.0.1', 0)) for _ in range(2)]"
+    board(session, shop=python(f"import socket, time; s = {two}; time.sleep(60)"))

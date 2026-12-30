@@ -12,6 +12,7 @@ import contextlib
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -21,6 +22,8 @@ from switchon.detect import Project
 
 PROC = Path("/proc")
 LISTENING = "0A"
+# Always the same few, so that a firewall has to let in these and no others.
+SHARED_PORTS = range(4700, 4710)
 # Run apart from the project's folder (-I), where a file could replace a module.
 HOLDER = """
 import os, pty, sys
@@ -34,10 +37,12 @@ def update(projects: list[Project]) -> None:
     """Set what is on: the ports, the holder and the process groups of every project."""
     by_folder = {project.path.resolve(): project for project in projects}
     by_log = {str(logs.path(project.path)): project for project in projects}
+    by_url = {str(_url_file(project)): project for project in projects}
     for project in projects:
         alive = project.child and project.child.poll() is None
         project.holder = project.child.pid if alive else None
         project.ports, project.groups = [], set()
+        project.url, project.relay = "", None
 
     processes = _open_files()
     by_terminal = {}
@@ -46,6 +51,8 @@ def update(projects: list[Project]) -> None:
         if project := by_log.get(files.get("1", "")):
             project.holder = project.holder or pid
             by_terminal[_terminal_held_by(pid, files)] = project
+        if project := by_url.get(files.get("1", "")):
+            project.url, project.relay = _url_file(project).read_text(), pid
 
     ports = _ports_by_socket()
     for pid, files in processes.items():
@@ -108,6 +115,47 @@ def stop(project: Project, force: bool = False) -> None:
             os.killpg(group, signal.SIGKILL if force else signal.SIGTERM)
 
 
+def share(project: Project, port: int) -> None:
+    """Open one of its ports to the network, until it is turned off."""
+    address = network_address()
+    for shared in SHARED_PORTS:
+        with contextlib.suppress(OSError):
+            server = socket.create_server((address, shared))
+            break
+    else:
+        raise OSError(f"ports {SHARED_PORTS[0]} to {SHARED_PORTS[-1]} are taken")
+    with server, _url_file(project).open("w") as output:
+        output.write(f"http://{address}:{shared}")
+        output.flush()
+        args = (server.fileno(), port, project.holder)
+        subprocess.Popen(
+            [sys.executable, "-Im", "switchon.relay", *map(str, args)],
+            cwd="/",  # its port is not one of the project's
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.DEVNULL,
+            pass_fds=[server.fileno()],
+            start_new_session=True,
+        )
+
+
+def unshare(project: Project) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(project.relay, signal.SIGTERM)
+
+
+def network_address() -> str:
+    """The address other devices on the network know this computer by."""
+    if os.environ.get("WSL_DISTRO_NAME"):
+        ask = ["bash", "-c", "wslinfo --networking-mode"]
+        mode = subprocess.run(ask, capture_output=True, text=True, check=False)
+        if mode.stdout.strip() != "mirrored":
+            raise OSError("WSL is not on your network, see Sharing in the README")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(("192.0.2.1", 9))  # sends nothing, only picks a route
+        return probe.getsockname()[0]
+
+
 def missing_program(command: str, folder: Path) -> str | None:
     """The program a command starts with, if it is not installed.
 
@@ -125,6 +173,10 @@ def missing_program(command: str, folder: Path) -> str | None:
         ["bash", "-c", check, program], cwd=folder, capture_output=True, check=False
     )
     return program if found.returncode else None
+
+
+def _url_file(project: Project) -> Path:
+    return logs.path(project.path).with_suffix(".url")
 
 
 def _open_files() -> dict[int, dict[str, str]]:
